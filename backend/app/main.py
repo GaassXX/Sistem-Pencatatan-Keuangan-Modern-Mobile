@@ -91,8 +91,9 @@ app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="Backend REST API untuk Aplikasi Mobile FinChat (Sistem Pencatatan Keuangan Modern)",
-    docs_url="/docs",
-    redoc_url="/redoc"
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
 # ----------------- GLOBAL EXCEPTION HANDLERS (Untuk Flutter) -----------------
@@ -102,6 +103,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         print(f"[422 HTTPException] {request.method} {request.url.path} -> {exc.detail}")
     return JSONResponse(
         status_code=exc.status_code,
+        headers=exc.headers,
         content={
             "success": False,
             "message": str(exc.detail),
@@ -142,10 +144,10 @@ async def generic_exception_handler(request: Request, exc: Exception):
         }
     )
 
-# Setup CORS aman untuk mobile & web
+# Setup CORS aman untuk mobile & web (ketat di production, fleksibel di development)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.allowed_cors_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

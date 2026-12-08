@@ -62,7 +62,7 @@ class HomeBody extends StatelessWidget {
         children: [
           // ── Greeting Header ──────────────────────────
           Text(
-            'Halo, $name 👋',
+            'Halo, $name',
             style: const TextStyle(
               fontSize: 24,
               fontWeight: FontWeight.w800,

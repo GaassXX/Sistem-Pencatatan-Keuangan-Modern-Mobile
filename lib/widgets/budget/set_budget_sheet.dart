@@ -155,18 +155,30 @@ class _SetBudgetSheetState extends State<SetBudgetSheet> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                widget.isEdit
-                    ? '✏️ Edit Batas Anggaran'
-                    : '🎯 Buat Batas Anggaran',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                ),
+              Row(
+                children: [
+                  Icon(
+                    widget.isEdit
+                        ? Icons.edit_rounded
+                        : Icons.pie_chart_rounded,
+                    size: 20,
+                    color: AppColors.primaryBrand,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    widget.isEdit
+                        ? 'Edit Batas Anggaran'
+                        : 'Buat Batas Anggaran',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
               ),
               IconButton(
                 onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close),
+                icon: const Icon(Icons.close_rounded),
               ),
             ],
           ),

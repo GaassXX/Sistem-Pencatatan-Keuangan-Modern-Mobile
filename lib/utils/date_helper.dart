@@ -60,3 +60,35 @@ String formatTime(dynamic value) {
   final local = parseUtcToLocal(value);
   return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
 }
+
+/// Format label header grup transaksi yang ringkas:
+/// `Hari Ini · 6 Des`, `Kemarin · 5 Des`, atau `4 Des 2026`.
+String formatGroupDateLabel(DateTime? date) {
+  if (date == null) return 'Tanpa Tanggal';
+
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final txDate = DateTime(date.year, date.month, date.day);
+  final diff = today.difference(txDate).inDays;
+
+  if (diff == 0) return 'Hari Ini · ${date.day} ${monthName(date.month)}';
+  if (diff == 1) return 'Kemarin · ${date.day} ${monthName(date.month)}';
+  return '${date.day} ${monthName(date.month)} ${date.year}';
+}
+
+/// Format label rentang tanggal yang selalu sinkron dengan filter periode aktif.
+String formatDateRangeLabel(DateTime start, DateTime end) {
+  final s = DateTime(start.year, start.month, start.day);
+  final e = DateTime(end.year, end.month, end.day);
+
+  if (s.year == e.year && s.month == e.month && s.day == e.day) {
+    return '${s.day} ${monthName(s.month)} ${s.year}';
+  }
+  if (s.year == e.year && s.month == e.month) {
+    return '${s.day} – ${e.day} ${monthName(e.month)} ${e.year}';
+  }
+  if (s.year == e.year) {
+    return '${s.day} ${monthName(s.month)} – ${e.day} ${monthName(e.month)} ${e.year}';
+  }
+  return '${s.day} ${monthName(s.month)} ${s.year} – ${e.day} ${monthName(e.month)} ${e.year}';
+}

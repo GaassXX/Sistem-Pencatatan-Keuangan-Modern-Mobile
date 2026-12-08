@@ -1,6 +1,8 @@
 import bcrypt
+import threading
+import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Dict, Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
@@ -9,6 +11,40 @@ from app.core.config import settings
 from app.core.database import get_db
 
 security_bearer = HTTPBearer(auto_error=False)
+
+# Blacklist token in-memory untuk mencabut JWT yang sudah logout (otomatis dibersihkan saat kadaluwarsa)
+_revoked_tokens_lock = threading.Lock()
+_revoked_tokens: Dict[str, float] = {}
+
+
+def _prune_revoked_tokens(now: float) -> None:
+    expired = [tok for tok, exp in _revoked_tokens.items() if exp <= now]
+    for tok in expired:
+        _revoked_tokens.pop(tok, None)
+
+
+def revoke_token(token: str) -> None:
+    """Catat token ke daftar blacklist hingga waktu kedaluwarsanya."""
+    now = time.time()
+    exp_ts = now + (settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        if payload.get("exp"):
+            exp_ts = float(payload["exp"])
+    except JWTError:
+        pass
+    with _revoked_tokens_lock:
+        _prune_revoked_tokens(now)
+        _revoked_tokens[token] = exp_ts
+
+
+def is_token_revoked(token: str) -> bool:
+    """Cek apakah token sudah dicabut melalui logout."""
+    now = time.time()
+    with _revoked_tokens_lock:
+        _prune_revoked_tokens(now)
+        exp_ts = _revoked_tokens.get(token)
+        return exp_ts is not None and exp_ts > now
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     # Laravel password hash format $2y$ can be verified as $2b$
@@ -56,6 +92,9 @@ def get_current_user(
         detail="Sesi login kedaluwarsa atau token tidak valid",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+    if is_token_revoked(token):
+        raise credentials_exception
     
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])

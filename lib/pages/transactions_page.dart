@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../constants/app_colors.dart';
 import '../services/api_service.dart';
 import '../utils/category_helper.dart';
 import '../utils/date_helper.dart';
 import '../widgets/common/offline_banner.dart';
 import '../widgets/transactions/cash_flow_card.dart';
 import '../widgets/transactions/filter_chip_bar.dart';
-import '../widgets/transactions/transaction_card.dart';
+import '../widgets/transactions/transaction_group_card.dart';
+import '../widgets/transactions/transaction_list_footer.dart';
+import '../widgets/transactions/transaction_period_bar.dart';
 import '../widgets/transactions/transaction_states.dart';
 import 'add_transaction_page.dart';
 import 'transaction_detail_page.dart';
@@ -19,185 +24,434 @@ class TransactionsPage extends StatefulWidget {
 }
 
 class _TransactionsPageState extends State<TransactionsPage> {
-  bool loading = true;
-  bool isOffline = false;
-  String? error;
+  static const int _pageSize = 20;
 
-  List<dynamic> transactions = [];
+  bool _loading = true;
+  bool _isOffline = false;
+  String? _error;
 
-  String searchQuery = '';
-  String selectedType = 'Semua';
-  String selectedCategory = ''; // '' = semua kategori
-  bool showFullMonth = false;
+  /// Cache transaksi yang sudah di-parse & diurutkan sekali saat data dimuat
+  /// agar filter/pencarian/pagination ringan di Android < 10.
+  List<_ParsedTx> _parsedTransactions = const [];
 
-  /// Bulan yang sedang dilihat.
-  DateTime selectedMonth = DateTime.now();
+  final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  Timer? _searchDebounce;
 
-  /// null = semua tanggal dalam bulan; ada value = filter tanggal tertentu.
-  DateTime? selectedDate;
+  late final ValueNotifier<_TxFilterState> _filterNotifier;
+  final ValueNotifier<int> _visibleLimitNotifier = ValueNotifier<int>(_pageSize);
+  final ValueNotifier<String> _searchTextNotifier = ValueNotifier<String>('');
+  final ValueNotifier<bool> _showSearchBarNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<_ComputedTxData> _computedDataNotifier =
+      ValueNotifier<_ComputedTxData>(_ComputedTxData.empty());
 
   // ── Lifecycle ───────────────────────────────────
 
   @override
   void initState() {
     super.initState();
+    _filterNotifier = ValueNotifier<_TxFilterState>(_TxFilterState.initial());
     loadTransactions();
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
+    _scrollController.dispose();
+    _filterNotifier.dispose();
+    _visibleLimitNotifier.dispose();
+    _searchTextNotifier.dispose();
+    _showSearchBarNotifier.dispose();
+    _computedDataNotifier.dispose();
+    super.dispose();
   }
 
   // ── Data ────────────────────────────────────────
 
   Future<void> loadTransactions() async {
     setState(() {
-      loading = true;
-      isOffline = false;
-      error = null;
+      _loading = true;
+      _isOffline = false;
+      _error = null;
     });
 
     try {
       final data = await ApiService.getTransactions();
       if (!mounted) return;
+
+      final parsed = <_ParsedTx>[];
+      for (final item in data) {
+        final parsedDate = parseDate(item['date']);
+        final normalizedDate = parsedDate == null
+            ? null
+            : DateTime(parsedDate.year, parsedDate.month, parsedDate.day);
+        final sortTime = parseDateTime(item['created_at'], item['date']);
+        final isIncome = item['type'] == 'income';
+        final amount = amountValue(item['amount']);
+        final cat = categoryName(item);
+        final desc = item['description']?.toString().toLowerCase() ?? '';
+        final wallet = item['wallet_name']?.toString().toLowerCase() ?? '';
+        final src = paymentMethodName(item['source']).toLowerCase();
+        final dateKey = normalizedDate == null
+            ? 'unknown'
+            : '${normalizedDate.year}-${normalizedDate.month.toString().padLeft(2, '0')}-${normalizedDate.day.toString().padLeft(2, '0')}';
+
+        parsed.add(
+          _ParsedTx(
+            raw: item,
+            date: normalizedDate,
+            sortTime: sortTime,
+            isIncome: isIncome,
+            amount: amount,
+            category: cat,
+            categoryLower: cat.toLowerCase(),
+            searchIndex: '$desc ${cat.toLowerCase()} $wallet $src',
+            dateKey: dateKey,
+          ),
+        );
+      }
+
+      parsed.sort((a, b) => b.sortTime.compareTo(a.sortTime));
+      _parsedTransactions = parsed;
+      _visibleLimitNotifier.value = _pageSize;
+      _recomputeData();
+
       setState(() {
-        transactions = data;
-        isOffline = false;
-        loading = false;
+        _isOffline = false;
+        _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       if (OfflineBanner.isNetworkError(e)) {
         setState(() {
-          isOffline = true;
-          error = null;
-          loading = false;
+          _isOffline = true;
+          _error = null;
+          _loading = false;
         });
       } else {
         setState(() {
-          loading = false;
-          error = e.toString();
+          _loading = false;
+          _error = e.toString();
         });
       }
     }
   }
 
-  // ── Filter ──────────────────────────────────────
+  // ── Filter & Computation ────────────────────────
 
-  List<dynamic> get monthTransactions {
-    return transactions.where((item) {
-      final date = parseDate(item['date']);
-      if (date == null) return false;
-      return date.year == selectedMonth.year && date.month == selectedMonth.month;
-    }).toList();
+  void _updateFilter(_TxFilterState next) {
+    _filterNotifier.value = next;
+    _visibleLimitNotifier.value = _pageSize;
+    _recomputeData();
   }
 
-  DateTime get _weekCutoff {
-    final now = DateTime.now();
-    if (selectedMonth.year == now.year && selectedMonth.month == now.month) {
-      return DateTime(now.year, now.month, now.day)
-          .subtract(const Duration(days: 6));
+  void _recomputeData() {
+    final filter = _filterNotifier.value;
+    final range = _resolveDateRange(filter);
+    final startDate = range.$1;
+    final endDate = range.$2;
+
+    final periodItems = <_ParsedTx>[];
+    final availableCategories = <String>{};
+
+    for (final tx in _parsedTransactions) {
+      final d = tx.date;
+      if (d == null) continue;
+      if (d.isBefore(startDate) || d.isAfter(endDate)) continue;
+      periodItems.add(tx);
+      availableCategories.add(tx.category);
     }
-    final lastDayOfMonth = DateTime(selectedMonth.year, selectedMonth.month + 1, 0);
-    return lastDayOfMonth.subtract(const Duration(days: 6));
+
+    final query = filter.searchQuery.trim().toLowerCase();
+    final catLower = filter.selectedCategory.toLowerCase();
+    final filterIncome = filter.selectedType == 'Pemasukan';
+    final filterExpense = filter.selectedType == 'Pengeluaran';
+
+    final filteredItems = <_ParsedTx>[];
+    double totalIncome = 0;
+    double totalExpense = 0;
+    int incomeCount = 0;
+    int expenseCount = 0;
+
+    for (final tx in periodItems) {
+      if (filterIncome && !tx.isIncome) continue;
+      if (filterExpense && tx.isIncome) continue;
+      if (catLower.isNotEmpty && tx.categoryLower != catLower) continue;
+      if (query.isNotEmpty && !tx.searchIndex.contains(query)) continue;
+
+      filteredItems.add(tx);
+      if (tx.isIncome) {
+        totalIncome += tx.amount;
+        incomeCount++;
+      } else {
+        totalExpense += tx.amount;
+        expenseCount++;
+      }
+    }
+
+    final sortedCategories = availableCategories.toList()..sort();
+
+    _computedDataNotifier.value = _ComputedTxData(
+      filteredItems: filteredItems,
+      availableCategories: sortedCategories,
+      totalIncome: totalIncome,
+      totalExpense: totalExpense,
+      incomeCount: incomeCount,
+      expenseCount: expenseCount,
+      hasSecondaryFilter: filter.hasSecondaryFilter,
+    );
   }
 
-  List<dynamic> _applyBaseFilters(List<dynamic> sourceList) {
-    var result = List<dynamic>.from(sourceList);
+  (DateTime, DateTime) _resolveDateRange(_TxFilterState filter) {
+    final anchor = DateTime(
+      filter.anchorDate.year,
+      filter.anchorDate.month,
+      filter.anchorDate.day,
+    );
 
-    if (selectedDate != null) {
-      result = result.where((item) {
-        final date = parseDate(item['date']);
-        if (date == null) return false;
-        return date.year == selectedDate!.year &&
-            date.month == selectedDate!.month &&
-            date.day == selectedDate!.day;
-      }).toList();
+    switch (filter.periodMode) {
+      case TransactionPeriodMode.today:
+        return (anchor, anchor);
+      case TransactionPeriodMode.last7Days:
+        return (anchor.subtract(const Duration(days: 6)), anchor);
+      case TransactionPeriodMode.month:
+        final start = DateTime(anchor.year, anchor.month, 1);
+        final end = DateTime(anchor.year, anchor.month + 1, 0);
+        return (start, end);
+      case TransactionPeriodMode.year:
+        return (DateTime(anchor.year, 1, 1), DateTime(anchor.year, 12, 31));
+      case TransactionPeriodMode.specificDate:
+        final d = filter.selectedDate ?? anchor;
+        final normalized = DateTime(d.year, d.month, d.day);
+        return (normalized, normalized);
     }
-
-    if (selectedType == 'Pemasukan') result = result.where((i) => i['type'] == 'income').toList();
-    if (selectedType == 'Pengeluaran') result = result.where((i) => i['type'] == 'expense').toList();
-
-    if (selectedCategory.isNotEmpty) {
-      result = result.where((i) => categoryName(i).toLowerCase() == selectedCategory.toLowerCase()).toList();
-    }
-
-    if (searchQuery.trim().isNotEmpty) {
-      final query = searchQuery.toLowerCase();
-      result = result.where((item) {
-        final desc = item['description']?.toString().toLowerCase() ?? '';
-        final cat = categoryName(item).toLowerCase();
-        final src = paymentMethodName(item['source']).toLowerCase();
-        return desc.contains(query) || cat.contains(query) || src.contains(query);
-      }).toList();
-    }
-
-    result.sort((a, b) {
-      final dateA = parseDateTime(a['created_at'], a['date']);
-      final dateB = parseDateTime(b['created_at'], b['date']);
-      return dateB.compareTo(dateA);
-    });
-
-    return result;
   }
 
-  List<dynamic> get filteredTransactions {
-    var result = _applyBaseFilters(monthTransactions);
-
-    // Default: tampilkan 1 minggu (7 hari terakhir) jika tidak sedang filter tanggal / cari
-    if (selectedDate == null && !showFullMonth && searchQuery.trim().isEmpty) {
-      final cutoff = _weekCutoff;
-      result = result.where((item) {
-        final date = parseDate(item['date']);
-        if (date == null) return false;
-        final d = DateTime(date.year, date.month, date.day);
-        return !d.isBefore(cutoff);
-      }).toList();
-    }
-
-    return result;
+  String _shortWeekday(int weekday) {
+    const days = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+    return days[(weekday - 1).clamp(0, 6)];
   }
 
-  int get hiddenOlderCount {
-    if (selectedDate != null || showFullMonth || searchQuery.trim().isNotEmpty) {
-      return 0;
+  String _periodModeLabel(_TxFilterState filter) {
+    switch (filter.periodMode) {
+      case TransactionPeriodMode.today:
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final a = filter.anchorDate;
+        final diff = today.difference(DateTime(a.year, a.month, a.day)).inDays;
+        if (diff == 0) return 'Hari ini';
+        if (diff == 1) return 'Kemarin';
+        return 'Harian';
+      case TransactionPeriodMode.last7Days:
+        return '7 Hari';
+      case TransactionPeriodMode.month:
+        return 'Bulan Ini';
+      case TransactionPeriodMode.year:
+        return 'Tahun Ini';
+      case TransactionPeriodMode.specificDate:
+        return 'Kustom';
     }
-    final totalMatching = _applyBaseFilters(monthTransactions).length;
-    return (totalMatching - filteredTransactions.length).clamp(0, totalMatching);
   }
 
-  // ── Cash flow ───────────────────────────────────
+  String _navigatorLabel(_TxFilterState filter) {
+    final range = _resolveDateRange(filter);
+    final start = range.$1;
+    final end = range.$2;
 
-  double get totalIncome => monthTransactions
-      .where((i) => i['type'] == 'income')
-      .fold(0, (sum, i) => sum + amountValue(i['amount']));
+    switch (filter.periodMode) {
+      case TransactionPeriodMode.today:
+      case TransactionPeriodMode.specificDate:
+        return '${_shortWeekday(start.weekday)}, ${start.day} ${monthName(start.month)}';
+      case TransactionPeriodMode.last7Days:
+        if (start.month == end.month) {
+          return '${start.day} – ${end.day} ${monthName(end.month)}';
+        }
+        return '${start.day} ${monthName(start.month)} – ${end.day} ${monthName(end.month)}';
+      case TransactionPeriodMode.month:
+        return '${monthName(start.month)} ${start.year}';
+      case TransactionPeriodMode.year:
+        return '${start.year}';
+    }
+  }
 
-  double get totalExpense => monthTransactions
-      .where((i) => i['type'] == 'expense')
-      .fold(0, (sum, i) => sum + amountValue(i['amount']));
+  List<TransactionDateGroup> _buildDateGroups(
+    List<_ParsedTx> items,
+    int limit,
+  ) {
+    final count = items.length < limit ? items.length : limit;
+    if (count == 0) return const [];
 
-  int get incomeCount => monthTransactions.where((i) => i['type'] == 'income').length;
-  int get expenseCount => monthTransactions.where((i) => i['type'] == 'expense').length;
+    final groups = <TransactionDateGroup>[];
+    String? currentKey;
+    String currentLabel = '';
+    double currentNet = 0;
+    var currentItems = <dynamic>[];
+
+    for (int i = 0; i < count; i++) {
+      final tx = items[i];
+      if (tx.dateKey != currentKey) {
+        if (currentKey != null) {
+          groups.add(
+            TransactionDateGroup(
+              dateKey: currentKey,
+              label: currentLabel,
+              netAmount: currentNet,
+              items: currentItems,
+            ),
+          );
+        }
+        currentKey = tx.dateKey;
+        currentLabel = formatGroupDateLabel(tx.date);
+        currentNet = tx.isIncome ? tx.amount : -tx.amount;
+        currentItems = <dynamic>[tx.raw];
+      } else {
+        currentNet += tx.isIncome ? tx.amount : -tx.amount;
+        currentItems.add(tx.raw);
+      }
+    }
+
+    if (currentKey != null) {
+      groups.add(
+        TransactionDateGroup(
+          dateKey: currentKey,
+          label: currentLabel,
+          netAmount: currentNet,
+          items: currentItems,
+        ),
+      );
+    }
+
+    return groups;
+  }
 
   // ── Actions ─────────────────────────────────────
 
-  void clearDateFilter() => setState(() => selectedDate = null);
+  void _onSearchChanged(String value) {
+    _searchTextNotifier.value = value;
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      _updateFilter(_filterNotifier.value.copyWith(searchQuery: value));
+    });
+  }
 
-  Future<void> pickSpecificDate() async {
+  void _clearSearch() {
+    _searchDebounce?.cancel();
+    _searchController.clear();
+    _searchTextNotifier.value = '';
+    _updateFilter(_filterNotifier.value.copyWith(searchQuery: ''));
+  }
+
+  void _resetSecondaryFilters() {
+    _searchDebounce?.cancel();
+    _searchController.clear();
+    _searchTextNotifier.value = '';
+    _updateFilter(
+      _filterNotifier.value.copyWith(
+        selectedType: 'Semua',
+        selectedCategory: '',
+        searchQuery: '',
+      ),
+    );
+  }
+
+  void _toggleSearchBar() {
+    final next = !_showSearchBarNotifier.value;
+    _showSearchBarNotifier.value = next;
+    if (!next && _searchController.text.isNotEmpty) {
+      _clearSearch();
+    }
+  }
+
+  void _stepPeriod(int delta) {
+    final current = _filterNotifier.value;
+    final a = current.anchorDate;
+    DateTime nextAnchor;
+
+    switch (current.periodMode) {
+      case TransactionPeriodMode.today:
+      case TransactionPeriodMode.specificDate:
+        nextAnchor = a.add(Duration(days: delta));
+        break;
+      case TransactionPeriodMode.last7Days:
+        nextAnchor = a.add(Duration(days: 7 * delta));
+        break;
+      case TransactionPeriodMode.month:
+        nextAnchor = DateTime(a.year, a.month + delta, 1);
+        break;
+      case TransactionPeriodMode.year:
+        nextAnchor = DateTime(a.year + delta, 1, 1);
+        break;
+    }
+
+    _updateFilter(
+      current.copyWith(
+        anchorDate: nextAnchor,
+        selectedMonth: DateTime(nextAnchor.year, nextAnchor.month),
+        selectedDate: current.periodMode == TransactionPeriodMode.specificDate
+            ? nextAnchor
+            : null,
+        clearSelectedDate:
+            current.periodMode != TransactionPeriodMode.specificDate,
+      ),
+    );
+  }
+
+  Future<void> _openPeriodDropdown() async {
+    final current = _filterNotifier.value;
+    await showPeriodDropdownSheet(
+      context: context,
+      currentMode: current.periodMode,
+      onSelectMode: (mode) {
+        if (mode == TransactionPeriodMode.specificDate) {
+          _pickSpecificDate();
+          return;
+        }
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        _updateFilter(
+          current.copyWith(
+            periodMode: mode,
+            anchorDate: today,
+            selectedMonth: DateTime(today.year, today.month),
+            clearSelectedDate: true,
+          ),
+        );
+      },
+    );
+  }
+
+  void _loadMoreTransactions() {
+    _visibleLimitNotifier.value = _visibleLimitNotifier.value + _pageSize;
+  }
+
+  Future<void> _pickSpecificDate() async {
+    final current = _filterNotifier.value;
     final selected = await showDatePicker(
       context: context,
-      initialDate: selectedDate ?? selectedMonth,
+      initialDate: current.selectedDate ?? current.anchorDate,
       firstDate: DateTime(2020),
       lastDate: DateTime(2100, 12, 31),
       helpText: 'Pilih tanggal',
     );
-    if (selected == null) return;
-    setState(() {
-      selectedMonth = DateTime(selected.year, selected.month);
-      selectedDate = selected;
-    });
+    if (selected == null || !mounted) return;
+    final normalized = DateTime(selected.year, selected.month, selected.day);
+    _updateFilter(
+      current.copyWith(
+        periodMode: TransactionPeriodMode.specificDate,
+        anchorDate: normalized,
+        selectedMonth: DateTime(normalized.year, normalized.month),
+        selectedDate: normalized,
+      ),
+    );
   }
 
-  Future<void> pickMonth() async {
+  Future<void> _pickMonth() async {
+    final current = _filterNotifier.value;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    int tempYear = selectedMonth.year;
-    int tempMonth = selectedMonth.month;
+    int tempYear = current.selectedMonth.year;
+    int tempMonth = current.selectedMonth.month;
 
     await showModalBottomSheet(
       context: context,
@@ -205,8 +459,8 @@ class _TransactionsPageState extends State<TransactionsPage> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) => SafeArea(
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
             child: Column(
@@ -216,8 +470,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF292F2B) : const Color(0xFFCBD5E1),
-                    borderRadius: BorderRadius.circular(10),
+                    color: isDark
+                        ? AppColors.borderDark
+                        : const Color(0xFFCBD5E1),
+                    borderRadius: const BorderRadius.all(Radius.circular(10)),
                   ),
                 ),
                 const SizedBox(height: 18),
@@ -226,7 +482,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
-                    color: Theme.of(context).colorScheme.onSurface,
+                    color: Theme.of(sheetCtx).colorScheme.onSurface,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -244,7 +500,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurface,
+                        color: Theme.of(sheetCtx).colorScheme.onSurface,
                       ),
                     ),
                     IconButton(
@@ -270,31 +526,41 @@ class _TransactionsPageState extends State<TransactionsPage> {
                   itemBuilder: (_, i) {
                     final m = i + 1;
                     final isSelected = m == tempMonth;
-                    final selectedBg = isDark ? const Color(0xFF10B981) : Colors.black;
-                    final selectedText = isDark ? Colors.black : Colors.white;
-                    final unselectedBg = isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F5F9);
-                    final unselectedText = isDark ? const Color(0xFF9CA69E) : const Color(0xFF475569);
+                    final selectedBg =
+                        isDark ? AppColors.accent : AppColors.primaryBrand;
+                    final selectedText =
+                        isDark ? const Color(0xFF0F172A) : Colors.white;
+                    final unselectedBg = isDark
+                        ? AppColors.bgDark
+                        : const Color(0xFFF1F5F9);
+                    final unselectedText = isDark
+                        ? AppColors.textDarkSecondary
+                        : const Color(0xFF475569);
 
                     return GestureDetector(
                       onTap: () {
                         setSheetState(() => tempMonth = m);
-                        setState(() {
-                          selectedMonth = DateTime(tempYear, tempMonth);
-                          selectedDate = null;
-                          showFullMonth = false;
-                        });
-                        Navigator.pop(context);
+                        _updateFilter(
+                          _filterNotifier.value.copyWith(
+                            periodMode: TransactionPeriodMode.month,
+                            anchorDate: DateTime(tempYear, m, 1),
+                            selectedMonth: DateTime(tempYear, m),
+                            clearSelectedDate: true,
+                          ),
+                        );
+                        Navigator.pop(sheetCtx);
                       },
                       child: Container(
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: isSelected ? selectedBg : unselectedBg,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius:
+                              const BorderRadius.all(Radius.circular(8)),
                         ),
                         child: Text(
                           fullMonthName(m).substring(0, 3),
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                             color: isSelected ? selectedText : unselectedText,
                           ),
@@ -311,21 +577,15 @@ class _TransactionsPageState extends State<TransactionsPage> {
     );
   }
 
-  // ── Category Picker ─────────────────────────────
   Future<void> _showCategoryPicker() async {
+    final current = _filterNotifier.value;
     // Jika sudah ada kategori dipilih, langsung reset
-    if (selectedCategory.isNotEmpty) {
-      setState(() => selectedCategory = '');
+    if (current.selectedCategory.isNotEmpty) {
+      _updateFilter(current.copyWith(selectedCategory: ''));
       return;
     }
 
-    // Kumpulkan semua kategori unik dari transaksi bulan ini
-    final allCats = monthTransactions
-        .map((i) => categoryName(i))
-        .toSet()
-        .toList()
-      ..sort();
-
+    final allCats = _computedDataNotifier.value.availableCategories;
     if (allCats.isEmpty) return;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -343,14 +603,15 @@ class _TransactionsPageState extends State<TransactionsPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Handle
               Center(
                 child: Container(
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
-                    borderRadius: BorderRadius.circular(10),
+                    color: isDark
+                        ? AppColors.borderDark
+                        : const Color(0xFFCBD5E1),
+                    borderRadius: const BorderRadius.all(Radius.circular(10)),
                   ),
                 ),
               ),
@@ -364,7 +625,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
                 'Pilih kategori untuk menyaring transaksi',
                 style: TextStyle(
                   fontSize: 12,
-                  color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                  color: isDark
+                      ? AppColors.textDarkSecondary
+                      : AppColors.textSecondary,
                 ),
               ),
               const SizedBox(height: 16),
@@ -374,16 +637,24 @@ class _TransactionsPageState extends State<TransactionsPage> {
                 children: allCats.map((cat) {
                   return GestureDetector(
                     onTap: () {
-                      setState(() => selectedCategory = cat);
+                      _updateFilter(
+                        _filterNotifier.value.copyWith(selectedCategory: cat),
+                      );
                       Navigator.pop(ctx);
                     },
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(12),
+                        color: isDark ? AppColors.bgDark : AppColors.bgLight,
+                        borderRadius:
+                            const BorderRadius.all(Radius.circular(12)),
                         border: Border.all(
-                          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                          color: isDark
+                              ? AppColors.borderDark
+                              : AppColors.borderLight,
                         ),
                       ),
                       child: Row(
@@ -392,7 +663,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
                           Icon(
                             categoryIcon(cat),
                             size: 16,
-                            color: isDark ? const Color(0xFF818CF8) : categoryIconColor(cat),
+                            color: isDark
+                                ? const Color(0xFF818CF8)
+                                : categoryIconColor(cat),
                           ),
                           const SizedBox(width: 7),
                           Text(
@@ -400,7 +673,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: Theme.of(context).colorScheme.onSurface,
+                              color: Theme.of(ctx).colorScheme.onSurface,
                             ),
                           ),
                         ],
@@ -428,7 +701,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
   Future<void> openDetail(dynamic item) async {
     final result = await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => TransactionDetailPage(transaction: item)),
+      MaterialPageRoute(
+        builder: (_) => TransactionDetailPage(transaction: item),
+      ),
     );
     if (result == true && mounted) {
       await loadTransactions();
@@ -442,13 +717,16 @@ class _TransactionsPageState extends State<TransactionsPage> {
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: SafeArea(
-        child: loading
+        child: _loading
             ? const Center(child: CircularProgressIndicator())
-            : error != null
-                ? TransactionErrorState(message: error!, onRetry: loadTransactions)
+            : _error != null
+                ? TransactionErrorState(
+                    message: _error!,
+                    onRetry: loadTransactions,
+                  )
                 : Column(
                     children: [
-                      if (isOffline) OfflineBanner(onRetry: loadTransactions),
+                      if (_isOffline) OfflineBanner(onRetry: loadTransactions),
                       Expanded(child: _buildBody()),
                     ],
                   ),
@@ -456,479 +734,509 @@ class _TransactionsPageState extends State<TransactionsPage> {
     );
   }
 
-  // ── Body ─────────────────────────────────────────
+  // ── Body (Single CustomScrollView + Reactive Slivers) ───────
 
   Widget _buildBody() {
-    final items = filteredTransactions;
-    final grouped = _groupTransactions(items);
-
     return RefreshIndicator(
       onRefresh: loadTransactions,
       child: CustomScrollView(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          // Header bulan
-          SliverToBoxAdapter(child: _buildHeader()),
+          // 1. Header Judul & Tombol + Catat (tidak ikut rebuild saat filter berubah)
+          SliverToBoxAdapter(
+            child: _TransactionsPageHeader(onAddTap: openAddTransaction),
+          ),
 
-          // Cash flow card
+          // 2. Pengatur Periode Terpadu (Dropdown + < > + Search + Filter)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             sliver: SliverToBoxAdapter(
-              child: CashFlowCard(totalIncome: totalIncome, totalExpense: totalExpense, incomeCount: incomeCount, expenseCount: expenseCount),
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  _filterNotifier,
+                  _showSearchBarNotifier,
+                ]),
+                builder: (_, __) {
+                  final filter = _filterNotifier.value;
+                  return TransactionPeriodBar(
+                    mode: filter.periodMode,
+                    modeLabel: _periodModeLabel(filter),
+                    navigatorLabel: _navigatorLabel(filter),
+                    isSearchOpen: _showSearchBarNotifier.value ||
+                        filter.searchQuery.trim().isNotEmpty,
+                    hasActiveCategory: filter.selectedCategory.isNotEmpty,
+                    onOpenPeriodDropdown: _openPeriodDropdown,
+                    onTapNavigatorLabel: () {
+                      if (filter.periodMode == TransactionPeriodMode.month) {
+                        _pickMonth();
+                      } else if (filter.periodMode ==
+                              TransactionPeriodMode.today ||
+                          filter.periodMode ==
+                              TransactionPeriodMode.specificDate) {
+                        _pickSpecificDate();
+                      } else {
+                        _openPeriodDropdown();
+                      }
+                    },
+                    onPrevPeriod: () => _stepPeriod(-1),
+                    onNextPeriod: () => _stepPeriod(1),
+                    onToggleSearch: _toggleSearchBar,
+                    onTapFilter: _showCategoryPicker,
+                  );
+                },
+              ),
             ),
           ),
 
-          // Search bar
+          // 3. Kartu Arus Kas (menghitung 100% data sesuai periode/filter aktif)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            sliver: SliverToBoxAdapter(child: _buildSearchBar()),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            sliver: SliverToBoxAdapter(
+              child: ValueListenableBuilder<_ComputedTxData>(
+                valueListenable: _computedDataNotifier,
+                builder: (_, computed, __) => CashFlowCard(
+                  totalIncome: computed.totalIncome,
+                  totalExpense: computed.totalExpense,
+                  incomeCount: computed.incomeCount,
+                  expenseCount: computed.expenseCount,
+                ),
+              ),
+            ),
           ),
 
-          // Filter chips
+          // 4. Search Bar (muncul saat ikon search ditekan)
+          SliverToBoxAdapter(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _showSearchBarNotifier,
+              builder: (_, showSearch, __) {
+                if (!showSearch) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: _TransactionsSearchBar(
+                    controller: _searchController,
+                    searchTextNotifier: _searchTextNotifier,
+                    onChanged: _onSearchChanged,
+                    onClear: _clearSearch,
+                  ),
+                );
+              },
+            ),
+          ),
+
+          // 5. Filter Chips (Semua / Pengeluaran / Pemasukan / Kategori)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             sliver: SliverToBoxAdapter(
-              child: FilterChipBar(
-                selectedType: selectedType,
-                onTypeChanged: (t) => setState(() => selectedType = t),
-                selectedCategory: selectedCategory,
-                onCategoryTap: _showCategoryPicker,
+              child: ValueListenableBuilder<_TxFilterState>(
+                valueListenable: _filterNotifier,
+                builder: (_, filter, __) => FilterChipBar(
+                  selectedType: filter.selectedType,
+                  onTypeChanged: (t) {
+                    if (t == filter.selectedType) return;
+                    _updateFilter(filter.copyWith(selectedType: t));
+                  },
+                  selectedCategory: filter.selectedCategory,
+                  onCategoryTap: _showCategoryPicker,
+                ),
               ),
             ),
           ),
 
-          // Toggle Rentang: 7 Hari vs 1 Bulan
-          if (selectedDate == null && searchQuery.trim().isEmpty)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              sliver: SliverToBoxAdapter(
-                child: _buildRangeToggleBar(),
+          // 6. Baris Info Tipis (pengganti toggle ganda 7 Hari | 1 Bulan)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  _computedDataNotifier,
+                  _visibleLimitNotifier,
+                ]),
+                builder: (_, __) {
+                  final computed = _computedDataNotifier.value;
+                  final totalCount = computed.filteredItems.length;
+                  final limit = _visibleLimitNotifier.value;
+                  final shownCount = totalCount < limit ? totalCount : limit;
+
+                  if (totalCount == 0 && !computed.hasSecondaryFilter) {
+                    return const SizedBox.shrink();
+                  }
+
+                  return TransactionListInfoBar(
+                    shownCount: shownCount,
+                    totalCount: totalCount,
+                    hasSecondaryFilter: computed.hasSecondaryFilter,
+                    onResetSecondaryFilters: _resetSecondaryFilters,
+                  );
+                },
               ),
             ),
+          ),
 
-          // Daftar transaksi per grup
-          if (items.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const TransactionEmptyState(),
-                  if (hiddenOlderCount > 0) ...[
-                    const SizedBox(height: 12),
-                    _buildShowFullMonthButton(hiddenOlderCount),
-                  ],
-                ],
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-              sliver: SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (_, i) {
-                    if (i == grouped.length) {
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: _buildShowFullMonthButton(hiddenOlderCount),
+          // 7. Daftar Grup Transaksi Terpaginasi (20 per batch)
+          ListenableBuilder(
+            listenable: Listenable.merge([
+              _computedDataNotifier,
+              _visibleLimitNotifier,
+              _filterNotifier,
+            ]),
+            builder: (_, __) {
+              final computed = _computedDataNotifier.value;
+              final filter = _filterNotifier.value;
+              final isDailyMode =
+                  filter.periodMode == TransactionPeriodMode.today ||
+                  filter.periodMode == TransactionPeriodMode.specificDate;
+              final items = computed.filteredItems;
+
+              if (items.isEmpty) {
+                return SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const TransactionEmptyState(),
+                      if (isDailyMode) ...[
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () => _stepPeriod(-1),
+                          child: const Text(
+                            'Lihat kemarin',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primaryBrand,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              }
+
+              final limit = _visibleLimitNotifier.value;
+              final groups = _buildDateGroups(items, limit);
+              final remaining = (items.length - limit).clamp(0, items.length);
+              final hasMore = remaining > 0;
+              final extraFooter = hasMore || isDailyMode;
+
+              return SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+                sliver: SliverList.builder(
+                  itemCount: groups.length + (extraFooter ? 1 : 0),
+                  itemBuilder: (_, index) {
+                    if (index == groups.length) {
+                      if (hasMore) {
+                        return TransactionLoadMoreButton(
+                          remainingCount: remaining,
+                          batchSize: _pageSize,
+                          onLoadMore: _loadMoreTransactions,
+                        );
+                      }
+                      return Center(
+                        child: TextButton(
+                          onPressed: () => _stepPeriod(-1),
+                          child: const Text(
+                            'Lihat kemarin',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primaryBrand,
+                            ),
+                          ),
+                        ),
                       );
                     }
-                    final key = grouped.keys.elementAt(i);
-                    return _buildTransactionGroup(key, grouped[key]!);
+                    return TransactionGroupCard(
+                      group: groups[index],
+                      onTapItem: openDetail,
+                    );
                   },
-                  childCount: grouped.length + (hiddenOlderCount > 0 ? 1 : 0),
                 ),
-              ),
-            ),
+              );
+            },
+          ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildRangeToggleBar() {
+// ── Private Header & Search Sub-widgets ───────────────────────────
+
+class _TransactionsPageHeader extends StatelessWidget {
+  final VoidCallback onAddTap;
+
+  const _TransactionsPageHeader({required this.onAddTap});
+
+  @override
+  Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-    const activeColor = Color(0xFF4F46E5);
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          showFullMonth ? 'Menampilkan 1 bulan penuh' : 'Menampilkan 7 hari terakhir',
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: muted,
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _rangePill('7 Hari', !showFullMonth, activeColor, () {
-                if (showFullMonth) setState(() => showFullMonth = false);
-              }),
-              _rangePill('1 Bulan', showFullMonth, activeColor, () {
-                if (!showFullMonth) setState(() => showFullMonth = true);
-              }),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _rangePill(String label, bool active, Color activeColor, VoidCallback onTap) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: active ? activeColor : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: active ? Colors.white : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildShowFullMonthButton(int olderCount) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Center(
-      child: OutlinedButton.icon(
-        onPressed: () => setState(() => showFullMonth = true),
-        icon: const Icon(Icons.expand_more_rounded, size: 18),
-        label: Text(
-          'Lihat Semua Bulan Ini ($olderCount lainnya)',
-          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-        ),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: isDark ? const Color(0xFF818CF8) : const Color(0xFF4F46E5),
-          side: BorderSide(
-            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      ),
-    );
-  }
-
-  // ── Header ───────────────────────────────────────
-
-  Widget _buildHeader() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final iconColor = Theme.of(context).colorScheme.onSurface;
-    final subtitleColor = isDark ? const Color(0xFF64748B) : const Color(0xFF4F46E5);
-    const selectedDateBg = Color(0xFF4F46E5);
-    const selectedDateFg = Colors.white;
+    final titleColor = Theme.of(context).colorScheme.onSurface;
+    final subtitleColor =
+        isDark ? AppColors.textDarkSecondary : AppColors.primaryBrand;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-      child: Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ── Judul & Tombol Catat ─────────────────
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Riwayat Transaksi',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                    color: titleColor,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Row(
                   children: [
-                    Text(
-                      'Riwayat Transaksi',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
-                        color: iconColor,
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: AppColors.accent,
+                        shape: BoxShape.circle,
+                      ),
+                      child: SizedBox(width: 6, height: 6),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        'Sinkronisasi otomatis real-time',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: subtitleColor,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF10B981),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          'Sinkronisasi otomatis real-time',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: subtitleColor,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Material(
+            color: AppColors.primaryBrand,
+            borderRadius: const BorderRadius.all(Radius.circular(14)),
+            child: InkWell(
+              onTap: onAddTap,
+              borderRadius: const BorderRadius.all(Radius.circular(14)),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add_rounded, size: 16, color: Colors.white),
+                    SizedBox(width: 5),
+                    Text(
+                      'Catat',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
                     ),
                   ],
                 ),
               ),
-              GestureDetector(
-                onTap: openAddTransaction,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF4F46E5),
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF4F46E5).withOpacity(.3),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.add_rounded, size: 16, color: Colors.white),
-                      SizedBox(width: 5),
-                      Text(
-                        'Catat',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 14),
-
-          // ── Filter Bulan & Tanggal ───────────────
-          Row(
-            children: [
-              // Pilih bulan
-              Expanded(
-                child: GestureDetector(
-                  onTap: pickMonth,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.calendar_month_outlined, size: 16, color: iconColor),
-                        const SizedBox(width: 7),
-                        Text(
-                          '${fullMonthName(selectedMonth.month)} ${selectedMonth.year}',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: iconColor),
-                        ),
-                        const Spacer(),
-                        Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: iconColor.withOpacity(.5)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-          const SizedBox(width: 10),
-
-          // Pilih tanggal spesifik
-          GestureDetector(
-            onTap: pickSpecificDate,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: selectedDate != null ? selectedDateBg : Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.event_outlined,
-                    size: 16,
-                    color: selectedDate != null ? selectedDateFg : subtitleColor,
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    selectedDate == null
-                        ? 'Pilih tanggal'
-                        : '${selectedDate!.day} ${monthName(selectedDate!.month)}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: selectedDate != null ? selectedDateFg : subtitleColor,
-                    ),
-                  ),
-                ],
-              ),
             ),
-          ),
-
-          if (selectedDate != null) ...[
-                const SizedBox(width: 6),
-                GestureDetector(
-                  onTap: clearDateFilter,
-                  child: Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surface,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: 17,
-                      color: Theme.of(context).colorScheme.onSurface.withOpacity(.55),
-                    ),
-                  ),
-                ),
-              ],
-            ],
           ),
         ],
       ),
     );
   }
+}
 
-  // ── Search ───────────────────────────────────────
+class _TransactionsSearchBar extends StatelessWidget {
+  final TextEditingController controller;
+  final ValueNotifier<String> searchTextNotifier;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
 
-  Widget _buildSearchBar() {
-    return Container(
+  const _TransactionsSearchBar({
+    required this.controller,
+    required this.searchTextNotifier,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+
+    return DecoratedBox(
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
+        border: Border.all(color: borderColor),
       ),
       child: TextField(
-        onChanged: (v) => setState(() => searchQuery = v),
+        controller: controller,
+        onChanged: onChanged,
+        textInputAction: TextInputAction.search,
+        style: TextStyle(fontSize: 13, color: onSurface),
         decoration: InputDecoration(
           hintText: 'Cari transaksi, kategori, metode...',
           hintStyle: TextStyle(
-            fontSize: 12,
-            color: Theme.of(context).colorScheme.onSurface.withOpacity(.45),
+            fontSize: 12.5,
+            color: onSurface.withOpacity(0.45),
           ),
           prefixIcon: Icon(
             Icons.search_rounded,
-            size: 21,
-            color: Theme.of(context).colorScheme.onSurface.withOpacity(.65),
+            size: 20,
+            color: onSurface.withOpacity(0.6),
           ),
+          suffixIcon: ValueListenableBuilder<String>(
+            valueListenable: searchTextNotifier,
+            builder: (_, value, __) {
+              if (value.isEmpty) return const SizedBox.shrink();
+              return IconButton(
+                onPressed: onClear,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: onSurface.withOpacity(0.55),
+                ),
+                tooltip: 'Hapus pencarian',
+              );
+            },
+          ),
+          filled: false,
           border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(vertical: 16),
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(vertical: 13),
         ),
       ),
     );
   }
+}
 
-  // ── Group ─────────────────────────────────────────
+// ── Private Immutable Models ──────────────────────────────────────
 
-  Map<String, List<dynamic>> _groupTransactions(List<dynamic> items) {
-    final grouped = <String, List<dynamic>>{};
-    for (final item in items) {
-      final key = dayLabel(item['date']);
-      grouped.putIfAbsent(key, () => []);
-      grouped[key]!.add(item);
-    }
-    return grouped;
+class _ParsedTx {
+  final dynamic raw;
+  final DateTime? date;
+  final DateTime sortTime;
+  final bool isIncome;
+  final double amount;
+  final String category;
+  final String categoryLower;
+  final String searchIndex;
+  final String dateKey;
+
+  const _ParsedTx({
+    required this.raw,
+    required this.date,
+    required this.sortTime,
+    required this.isIncome,
+    required this.amount,
+    required this.category,
+    required this.categoryLower,
+    required this.searchIndex,
+    required this.dateKey,
+  });
+}
+
+class _TxFilterState {
+  final TransactionPeriodMode periodMode;
+  final DateTime anchorDate;
+  final DateTime selectedMonth;
+  final DateTime? selectedDate;
+  final String selectedType;
+  final String selectedCategory;
+  final String searchQuery;
+
+  const _TxFilterState({
+    required this.periodMode,
+    required this.anchorDate,
+    required this.selectedMonth,
+    required this.selectedDate,
+    required this.selectedType,
+    required this.selectedCategory,
+    required this.searchQuery,
+  });
+
+  factory _TxFilterState.initial() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return _TxFilterState(
+      periodMode: TransactionPeriodMode.today,
+      anchorDate: today,
+      selectedMonth: DateTime(now.year, now.month),
+      selectedDate: null,
+      selectedType: 'Semua',
+      selectedCategory: '',
+      searchQuery: '',
+    );
   }
 
-  Widget _buildTransactionGroup(String title, List<dynamic> items) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    double income = 0;
-    double expense = 0;
-    for (final item in items) {
-      if (item['type'] == 'income') {
-        income += amountValue(item['amount']);
-      } else {
-        expense += amountValue(item['amount']);
-      }
-    }
-    final net = income - expense;
-    final labelColor = isDark ? const Color(0xFF737D75) : const Color(0xFF475569);
+  bool get hasSecondaryFilter =>
+      selectedType != 'Semua' ||
+      selectedCategory.isNotEmpty ||
+      searchQuery.trim().isNotEmpty;
 
-    return Padding(
-      padding: const EdgeInsets.only(top: 9, bottom: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
-            child: Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: net >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: .2,
-                      color: labelColor,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: net >= 0
-                        ? const Color(0xFFD1FAE5)
-                        : const Color(0xFFFEE2E2),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '${net >= 0 ? '+' : '-'}${formatShortRupiah(net.abs())}',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: net >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+  _TxFilterState copyWith({
+    TransactionPeriodMode? periodMode,
+    DateTime? anchorDate,
+    DateTime? selectedMonth,
+    DateTime? selectedDate,
+    bool clearSelectedDate = false,
+    String? selectedType,
+    String? selectedCategory,
+    String? searchQuery,
+  }) {
+    return _TxFilterState(
+      periodMode: periodMode ?? this.periodMode,
+      anchorDate: anchorDate ?? this.anchorDate,
+      selectedMonth: selectedMonth ?? this.selectedMonth,
+      selectedDate:
+          clearSelectedDate ? null : (selectedDate ?? this.selectedDate),
+      selectedType: selectedType ?? this.selectedType,
+      selectedCategory: selectedCategory ?? this.selectedCategory,
+      searchQuery: searchQuery ?? this.searchQuery,
+    );
+  }
+}
 
-          ...items.map(
-            (item) => Padding(
-              padding: const EdgeInsets.only(bottom: 7),
-              child: TransactionCard(item: item, onTap: () => openDetail(item)),
-            ),
-          ),
-        ],
-      ),
+class _ComputedTxData {
+  final List<_ParsedTx> filteredItems;
+  final List<String> availableCategories;
+  final double totalIncome;
+  final double totalExpense;
+  final int incomeCount;
+  final int expenseCount;
+  final bool hasSecondaryFilter;
+
+  const _ComputedTxData({
+    required this.filteredItems,
+    required this.availableCategories,
+    required this.totalIncome,
+    required this.totalExpense,
+    required this.incomeCount,
+    required this.expenseCount,
+    required this.hasSecondaryFilter,
+  });
+
+  factory _ComputedTxData.empty() {
+    return const _ComputedTxData(
+      filteredItems: [],
+      availableCategories: [],
+      totalIncome: 0,
+      totalExpense: 0,
+      incomeCount: 0,
+      expenseCount: 0,
+      hasSecondaryFilter: false,
     );
   }
 }

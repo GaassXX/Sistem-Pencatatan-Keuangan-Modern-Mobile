@@ -279,8 +279,8 @@ class _ProfilePageState extends State<ProfilePage> {
               icon: Icons.currency_exchange_rounded,
               title: 'Mata Uang (Multi-Currency)',
               subtitle: isIdr
-                  ? 'Mata Uang Aktif: 🇮🇩 IDR (Rp)'
-                  : 'Mata Uang Aktif: ${activeCurrency.flag} ${activeCurrency.code} (${activeCurrency.symbol})',
+                  ? 'Mata Uang Aktif: IDR (Rp)'
+                  : 'Mata Uang Aktif: ${activeCurrency.code} (${activeCurrency.symbol})',
               onTap: _showCurrencySheet,
               softLime: softLime,
               primaryText: primaryText,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,31 +13,50 @@ class ApiClient {
   static const String baseUrl = 'http://127.0.0.1:8000/api';
 
   static const String _tokenKey = 'auth_token';
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
   static String? token;
 
-  /// Menyimpan token autentikasi ke local storage.
+  /// Menyimpan token autentikasi ke secure storage terenkripsi (Keystore/Keychain).
   static Future<void> saveToken(String newToken) async {
     token = newToken;
     try {
+      await _secureStorage.write(key: _tokenKey, value: newToken);
+      // Hapus sisa token plaintext lama jika masih ada
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_tokenKey, newToken);
+      if (prefs.containsKey(_tokenKey)) {
+        await prefs.remove(_tokenKey);
+      }
     } catch (_) {}
   }
 
-  /// Membaca token autentikasi yang tersimpan di local storage.
+  /// Membaca token autentikasi terenkripsi (dengan migrasi otomatis dari SharedPreferences lama).
   static Future<String?> loadToken() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      token = prefs.getString(_tokenKey);
+      String? stored = await _secureStorage.read(key: _tokenKey);
+      if (stored == null || stored.isEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        final legacy = prefs.getString(_tokenKey);
+        if (legacy != null && legacy.isNotEmpty) {
+          await _secureStorage.write(key: _tokenKey, value: legacy);
+          await prefs.remove(_tokenKey);
+          stored = legacy;
+        }
+      }
+      token = stored;
       return token;
     } catch (_) {
       return null;
     }
   }
 
-  /// Menghapus token dari memory dan local storage.
+  /// Menghapus token dari memory, secure storage, dan legacy storage.
   static Future<void> clearToken() async {
     token = null;
+    try {
+      await _secureStorage.delete(key: _tokenKey);
+    } catch (_) {}
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_tokenKey);

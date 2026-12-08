@@ -125,7 +125,7 @@ class NotificationService {
 
     await _plugin.zonedSchedule(
       _dailyReminderId,
-      'Hei, jangan lupa catat! 📒',
+      'Hei, jangan lupa catat!',
       'Kamu belum mencatat transaksi hari ini. Yuk catat sekarang!',
       scheduledDate,
       _dailyReminderDetails,
@@ -183,7 +183,7 @@ class NotificationService {
 
     await _plugin.zonedSchedule(
       _dailyReminderId,
-      'Hei, jangan lupa catat! 📒',
+      'Hei, jangan lupa catat!',
       'Kamu belum mencatat transaksi hari ini. Yuk catat sekarang!',
       tomorrow,
       _dailyReminderDetails,

@@ -173,7 +173,7 @@ class _ChatBotPageState extends State<ChatBotPage> {
       _messages.add(
         ChatMessage(
           text:
-              '❌ $errorMsg\n\nTips: Pastikan menyertakan angka/nominal, contoh: "Kopi 20k" atau "Makan siang 15000"',
+              '$errorMsg\n\nTips: Pastikan menyertakan angka/nominal, contoh: "Kopi 20k" atau "Makan siang 15000"',
           isUser: false,
           timestamp: DateTime.now(),
           isError: true,

@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./dompetkuu.db"
 
     ENVIRONMENT: str = "development"
+    # Daftar origin CORS dipisah koma untuk production (mis. "https://app.finchat.id")
+    CORS_ORIGINS: str = ""
 
     # SECRET_KEY — TIDAK ada default. Aplikasi akan gagal start jika tidak diset.
     # Generate: python -c "import secrets; print(secrets.token_urlsafe(64))"
@@ -26,6 +28,17 @@ class Settings(BaseSettings):
     # Folder penyimpanan upload (bisa diarahkan keluar folder proyek via .env, misal /tmp/finchat_uploads)
     UPLOAD_DIR: str = ""
     MAX_AVATAR_SIZE_MB: int = 2
+
+    @property
+    def is_production(self) -> bool:
+        return (self.ENVIRONMENT or "").strip().lower() == "production"
+
+    @property
+    def allowed_cors_origins(self) -> list[str]:
+        raw = (self.CORS_ORIGINS or "").strip()
+        if raw:
+            return [o.strip() for o in raw.split(",") if o.strip()]
+        return [] if self.is_production else ["*"]
 
     @property
     def resolved_upload_dir(self) -> Path:

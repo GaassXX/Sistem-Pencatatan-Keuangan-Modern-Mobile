@@ -26,20 +26,13 @@ class CashFlowCard extends StatelessWidget {
     final textColor = Theme.of(context).colorScheme.onSurface;
 
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: const BorderRadius.all(Radius.circular(18)),
         border: Border.all(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.18 : 0.04),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -55,20 +48,31 @@ class CashFlowCard extends StatelessWidget {
                   color: textColor,
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               // Surplus / Defisit badge
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                decoration: BoxDecoration(
-                  color: isPositive ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${isPositive ? 'Surplus +' : 'Defisit -'}${formatRupiahTx(netCashFlow.abs())}',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: isPositive ? const Color(0xFF059669) : const Color(0xFFDC2626),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: isPositive
+                          ? (isDark ? const Color(0xFF064E3B) : const Color(0xFFD1FAE5))
+                          : (isDark ? const Color(0xFF450A0A) : const Color(0xFFFEE2E2)),
+                      borderRadius: const BorderRadius.all(Radius.circular(10)),
+                    ),
+                    child: Text(
+                      '${isPositive ? 'Surplus +' : 'Defisit -'}${formatRupiahTx(netCashFlow.abs())}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: isPositive
+                            ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+                            : (isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626)),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -140,7 +144,9 @@ class _SummaryBox extends StatelessWidget {
         ? (isDark ? const Color(0xFF064E3B).withOpacity(.5) : const Color(0xFFECFDF5))
         : (isDark ? const Color(0xFF450A0A).withOpacity(.4) : const Color(0xFFFEF2F2));
     final iconColor = isIncome ? const Color(0xFF10B981) : const Color(0xFFEF4444);
-    final amountColor = isIncome ? const Color(0xFF059669) : const Color(0xFFDC2626);
+    final amountColor = isIncome
+        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+        : (isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626));
 
     return Container(
       padding: const EdgeInsets.all(12),

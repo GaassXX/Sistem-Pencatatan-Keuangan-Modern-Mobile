@@ -31,11 +31,11 @@ class _WalletFormSheetState extends State<WalletFormSheet> {
     '#6B7280', // Gray
   ];
 
-  static const List<(String, String)> _types = [
-    ('cash', '💵 Tunai'),
-    ('bank', '🏦 Bank / M-Banking'),
-    ('emoney', '📱 E-Wallet / E-Money'),
-    ('other', '📦 Lainnya'),
+  static const List<(String, String, IconData)> _types = [
+    ('cash', 'Tunai', Icons.payments_rounded),
+    ('bank', 'Bank / M-Banking', Icons.account_balance_rounded),
+    ('emoney', 'E-Wallet / E-Money', Icons.account_balance_wallet_rounded),
+    ('other', 'Lainnya', Icons.category_rounded),
   ];
 
   late final TextEditingController _nameController;
@@ -231,8 +231,13 @@ class _WalletFormSheetState extends State<WalletFormSheet> {
                   spacing: 8,
                   runSpacing: 8,
                   children: _types.map((entry) {
-                    final (type, label) = entry;
+                    final (type, label, iconData) = entry;
                     final isSelected = type == selectedType;
+                    final chipContentColor = isSelected
+                        ? const Color(0xFF818CF8)
+                        : (isDarkMode
+                            ? AppColors.textDarkPrimary
+                            : const Color(0xFF475569));
                     return GestureDetector(
                       onTap: () => _selectedType.value = type,
                       child: Container(
@@ -254,18 +259,22 @@ class _WalletFormSheetState extends State<WalletFormSheet> {
                             width: isSelected ? 1.5 : 1,
                           ),
                         ),
-                        child: Text(
-                          label,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight:
-                                isSelected ? FontWeight.w700 : FontWeight.w500,
-                            color: isSelected
-                                ? const Color(0xFF818CF8)
-                                : (isDarkMode
-                                    ? AppColors.textDarkPrimary
-                                    : const Color(0xFF475569)),
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(iconData, size: 15, color: chipContentColor),
+                            const SizedBox(width: 6),
+                            Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: chipContentColor,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     );

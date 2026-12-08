@@ -1,12 +1,19 @@
 import uuid
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, status
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.rate_limit import (
+    get_client_ip,
+    login_rate_limiter,
+    register_rate_limiter,
+)
+from fastapi.security import HTTPAuthorizationCredentials
 from app.core.security import (
-    verify_password, get_password_hash, create_access_token, get_current_user
+    verify_password, get_password_hash, create_access_token, get_current_user,
+    revoke_token, security_bearer
 )
 from app.models.models import User, Wallet
 from app.schemas.schemas import (
@@ -31,7 +38,15 @@ def serialize_user(user: User) -> dict:
     }
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(req: RegisterRequest, db: Session = Depends(get_db)):
+def register(req: RegisterRequest, request: Request, db: Session = Depends(get_db)):
+    client_ip = get_client_ip(request)
+    reg_key = f"register:ip:{client_ip}"
+    register_rate_limiter.check(reg_key, action_label="percobaan registrasi")
+    register_rate_limiter.record(reg_key)
+
+    if len(req.password) < 8:
+        raise HTTPException(status_code=422, detail="Password minimal 8 karakter")
+
     if req.password_confirmation and req.password != req.password_confirmation:
         raise HTTPException(status_code=422, detail="Konfirmasi password tidak cocok")
     
@@ -84,11 +99,34 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
     }
 
 @router.post("/login")
-def login(req: LoginRequest, db: Session = Depends(get_db)):
+def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    client_ip = get_client_ip(request)
+    email_norm = req.email.lower().strip()
+    ip_key = f"login:ip:{client_ip}"
+    acct_key = f"login:acct:{client_ip}:{email_norm}"
+
+    login_rate_limiter.check(acct_key, action_label="percobaan login gagal")
+    login_rate_limiter.check(ip_key, action_label="percobaan login gagal")
+
     user = db.query(User).filter(User.email == req.email).first()
     if not user or not verify_password(req.password, user.password):
-        raise HTTPException(status_code=401, detail="Email atau password salah")
-    
+        rem_acct = login_rate_limiter.record(acct_key)
+        rem_ip = login_rate_limiter.record(ip_key)
+        remaining = min(rem_acct, rem_ip)
+        if remaining == 0:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Terlalu banyak percobaan login gagal. Silakan coba lagi dalam 15 menit.",
+                headers={"Retry-After": str(15 * 60)},
+            )
+        raise HTTPException(
+            status_code=401,
+            detail=f"Email atau password salah. Sisa percobaan: {remaining} kali.",
+        )
+
+    login_rate_limiter.reset(acct_key)
+    login_rate_limiter.reset(ip_key)
+
     token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
 
     return {
@@ -245,7 +283,12 @@ def delete_avatar(
     }
 
 @router.post("/logout")
-def logout(current_user: User = Depends(get_current_user)):
+def logout(
+    current_user: User = Depends(get_current_user),
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+):
+    if auth and auth.credentials:
+        revoke_token(auth.credentials)
     return {
         "success": True,
         "message": "Logout berhasil"

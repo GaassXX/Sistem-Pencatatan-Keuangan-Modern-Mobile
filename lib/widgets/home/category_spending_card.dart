@@ -40,7 +40,7 @@ class CategorySpendingCard extends StatelessWidget {
         ),
         child: Center(
           child: Text(
-            'Belum ada pengeluaran bulan ini ✨',
+            'Belum ada pengeluaran bulan ini',
             style: TextStyle(
               fontSize: 12,
               color: isDark ? AppColors.subtitleDark : AppColors.subtitleLight,

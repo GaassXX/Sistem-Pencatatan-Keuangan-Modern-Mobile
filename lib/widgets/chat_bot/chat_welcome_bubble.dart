@@ -46,7 +46,7 @@ class ChatWelcomeBubble extends StatelessWidget {
                   children: [
                     const TextSpan(text: 'Halo '),
                     TextSpan(
-                      text: '$userName! 👋 ',
+                      text: '$userName! ',
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         color: _primaryBrand,

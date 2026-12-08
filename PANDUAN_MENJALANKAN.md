@@ -34,6 +34,7 @@ cd ~/perkuliahan/pemrograman_mobile/test_app_rizqi
 # 2. Sambungkan ADB Wireless ke HP Anda (lihat IP & Port di Opsi Pengembang HP)
 # Contoh: adb connect 192.168.1.50:41235
 adb connect <IP_HP_ANDA>:<PORT_HP>
+adb pair
 
 # 3. KUNCI UTAMA: Buka jembatan port HP ke Laptop
 adb reverse tcp:8000 tcp:8000
