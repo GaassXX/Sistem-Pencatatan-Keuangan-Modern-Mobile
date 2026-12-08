@@ -1,0 +1,205 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Pusat konfigurasi HTTP client, manajemen token autentikasi,
+/// serta parsing respons dan error standar untuk seluruh layanan API.
+class ApiClient {
+  // URL backend. Untuk perangkat fisik pakai: adb reverse tcp:8000 tcp:8000
+  // lalu tetap gunakan 127.0.0.1. Untuk emulator ganti ke 10.0.2.2:8000.
+  static const String baseUrl = 'http://127.0.0.1:8000/api';
+
+  static const String _tokenKey = 'auth_token';
+  static String? token;
+
+  /// Menyimpan token autentikasi ke local storage.
+  static Future<void> saveToken(String newToken) async {
+    token = newToken;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_tokenKey, newToken);
+    } catch (_) {}
+  }
+
+  /// Membaca token autentikasi yang tersimpan di local storage.
+  static Future<String?> loadToken() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      token = prefs.getString(_tokenKey);
+      return token;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Menghapus token dari memory dan local storage.
+  static Future<void> clearToken() async {
+    token = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_tokenKey);
+    } catch (_) {}
+  }
+
+  static Uri uri(String path, {Map<String, String>? queryParameters}) {
+    final base = Uri.parse('$baseUrl$path');
+    if (queryParameters == null || queryParameters.isEmpty) {
+      return base;
+    }
+    return base.replace(queryParameters: queryParameters);
+  }
+
+  static Map<String, String> headers({
+    bool withAuth = true,
+    bool jsonContent = false,
+    String? customToken,
+  }) {
+    final activeToken = customToken ?? token;
+    return {
+      'Accept': 'application/json',
+      if (jsonContent) 'Content-Type': 'application/json',
+      if (withAuth) 'Authorization': 'Bearer $activeToken',
+    };
+  }
+
+  static Map<String, dynamic> decodeBody(String responseBody) {
+    final decoded = jsonDecode(responseBody);
+    if (decoded is Map<String, dynamic>) {
+      return decoded;
+    }
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    return <String, dynamic>{};
+  }
+
+  static Never throwResponseError(
+    Map<String, dynamic> body,
+    String fallbackMessage, {
+    bool parseValidationErrors = false,
+  }) {
+    if (parseValidationErrors && body['errors'] is Map) {
+      final errors = (body['errors'] as Map)
+          .values
+          .whereType<List>()
+          .where((list) => list.isNotEmpty)
+          .map((list) => list.first.toString())
+          .join('\n');
+      if (errors.isNotEmpty) {
+        throw Exception(errors);
+      }
+    }
+    throw Exception(body['message'] ?? fallbackMessage);
+  }
+
+  static Future<Map<String, dynamic>> getJson(
+    Uri targetUri, {
+    bool withAuth = true,
+    String fallbackError = 'Permintaan gagal',
+  }) async {
+    final response = await http.get(
+      targetUri,
+      headers: headers(withAuth: withAuth),
+    );
+    final body = decodeBody(response.body);
+
+    if (response.statusCode == 200 && body['success'] == true) {
+      return body;
+    }
+    throwResponseError(body, fallbackError);
+  }
+
+  static Future<Map<String, dynamic>> postJson(
+    Uri targetUri,
+    Map<String, dynamic> payload, {
+    bool withAuth = true,
+    List<int> validStatusCodes = const [200, 201],
+    bool parseValidationErrors = false,
+    String fallbackError = 'Permintaan gagal',
+  }) async {
+    final response = await http.post(
+      targetUri,
+      headers: headers(withAuth: withAuth, jsonContent: true),
+      body: jsonEncode(payload),
+    );
+    final body = decodeBody(response.body);
+
+    if (validStatusCodes.contains(response.statusCode) &&
+        body['success'] == true) {
+      return body;
+    }
+    throwResponseError(
+      body,
+      fallbackError,
+      parseValidationErrors: parseValidationErrors,
+    );
+  }
+
+  static Future<Map<String, dynamic>> putJson(
+    Uri targetUri,
+    Map<String, dynamic> payload, {
+    bool withAuth = true,
+    bool parseValidationErrors = false,
+    String fallbackError = 'Permintaan gagal',
+  }) async {
+    final response = await http.put(
+      targetUri,
+      headers: headers(withAuth: withAuth, jsonContent: true),
+      body: jsonEncode(payload),
+    );
+    final body = decodeBody(response.body);
+
+    if (response.statusCode == 200 && body['success'] == true) {
+      return body;
+    }
+    throwResponseError(
+      body,
+      fallbackError,
+      parseValidationErrors: parseValidationErrors,
+    );
+  }
+
+  static Future<Map<String, dynamic>> deleteJson(
+    Uri targetUri, {
+    bool withAuth = true,
+    String fallbackError = 'Gagal menghapus data',
+  }) async {
+    final response = await http.delete(
+      targetUri,
+      headers: headers(withAuth: withAuth),
+    );
+    final body = decodeBody(response.body);
+
+    if (response.statusCode == 200 && body['success'] == true) {
+      return body;
+    }
+    throwResponseError(body, fallbackError);
+  }
+
+  static Future<Map<String, dynamic>> multipartPost(
+    Uri targetUri, {
+    required String fieldName,
+    required File file,
+    bool parseValidationErrors = false,
+    String fallbackError = 'Gagal mengunggah berkas',
+  }) async {
+    final request = http.MultipartRequest('POST', targetUri);
+    request.headers.addAll(headers());
+    request.files.add(await http.MultipartFile.fromPath(fieldName, file.path));
+
+    final streamedResponse = await request.send();
+    final response = await http.Response.fromStream(streamedResponse);
+    final body = decodeBody(response.body);
+
+    if (response.statusCode == 200 && body['success'] == true) {
+      return body;
+    }
+    throwResponseError(
+      body,
+      fallbackError,
+      parseValidationErrors: parseValidationErrors,
+    );
+  }
+}
