@@ -462,12 +462,18 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _pickAndUploadAvatar(ImageSource source) async {
     Navigator.pop(context);
+    if (!mounted) return;
     try {
-      final bool hasPermission = source == ImageSource.camera
-          ? await PermissionService.requestCameraPermission(context)
-          : await PermissionService.requestPhotosPermission(context);
+      final bool hasPermission;
+      if (source == ImageSource.camera) {
+        hasPermission =
+            await PermissionService.requestCameraPermission(context);
+      } else {
+        hasPermission =
+            await PermissionService.requestPhotosPermission(context);
+      }
 
-      if (!hasPermission) return;
+      if (!hasPermission || !mounted) return;
 
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(

@@ -1,10 +1,9 @@
 import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../../constants/app_colors.dart';
 import '../../utils/category_helper.dart';
-
-// ── Interactive Cash Flow Comparison Chart ──────────────────────────
 
 class InteractiveCashFlowComparisonChart extends StatefulWidget {
   final List<dynamic> monthlyData;
@@ -23,54 +22,57 @@ class InteractiveCashFlowComparisonChart extends StatefulWidget {
 
 class _InteractiveCashFlowComparisonChartState
     extends State<InteractiveCashFlowComparisonChart> {
-  int? _selectedIndex;
-  bool _showIncome = true;
-  bool _showExpense = true;
+  late final ValueNotifier<int?> _selectedIndex;
+  final ValueNotifier<bool> _showIncome = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> _showExpense = ValueNotifier<bool>(true);
 
   @override
   void initState() {
     super.initState();
-    if (widget.monthlyData.isNotEmpty) {
-      // Default pilih bulan terakhir (data paling baru)
-      _selectedIndex = widget.monthlyData.length - 1;
-    }
+    _selectedIndex = ValueNotifier<int?>(
+      widget.monthlyData.isNotEmpty ? widget.monthlyData.length - 1 : null,
+    );
   }
 
   @override
   void didUpdateWidget(covariant InteractiveCashFlowComparisonChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.monthlyData.isNotEmpty) {
-      if (_selectedIndex == null || _selectedIndex! >= widget.monthlyData.length) {
-        _selectedIndex = widget.monthlyData.length - 1;
+      final current = _selectedIndex.value;
+      if (current == null || current >= widget.monthlyData.length) {
+        _selectedIndex.value = widget.monthlyData.length - 1;
       }
     } else {
-      _selectedIndex = null;
+      _selectedIndex.value = null;
     }
   }
 
+  @override
+  void dispose() {
+    _selectedIndex.dispose();
+    _showIncome.dispose();
+    _showExpense.dispose();
+    super.dispose();
+  }
+
   void _onMonthTap(int index) {
-    setState(() {
-      _selectedIndex = index;
-    });
+    _selectedIndex.value = index;
   }
 
   void _toggleFilter({required bool isIncome}) {
-    setState(() {
-      if (isIncome) {
-        // Jangan biarkan keduanya mati sekaligus
-        if (_showIncome && !_showExpense) {
-          _showExpense = true;
-        } else {
-          _showIncome = !_showIncome;
-        }
+    if (isIncome) {
+      if (_showIncome.value && !_showExpense.value) {
+        _showExpense.value = true;
       } else {
-        if (_showExpense && !_showIncome) {
-          _showIncome = true;
-        } else {
-          _showExpense = !_showExpense;
-        }
+        _showIncome.value = !_showIncome.value;
       }
-    });
+    } else {
+      if (_showExpense.value && !_showIncome.value) {
+        _showIncome.value = true;
+      } else {
+        _showExpense.value = !_showExpense.value;
+      }
+    }
   }
 
   @override
@@ -78,28 +80,24 @@ class _InteractiveCashFlowComparisonChartState
     final isDark = widget.isDark;
     final monthlyData = widget.monthlyData;
     final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9);
-    final textColor = isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
-    final secondaryText = isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
+    final borderColor =
+        isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final textColor =
+        isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
+    final secondaryText =
+        isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
 
+    // Tanpa shadow blur berat + bungkus area grafik dengan RepaintBoundary untuk performa Android < 10.
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: borderColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header Bar
           Row(
             children: [
               Expanded(
@@ -136,10 +134,7 @@ class _InteractiveCashFlowComparisonChartState
                             'Tren pemasukan & pengeluaran historis',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: secondaryText,
-                            ),
+                            style: TextStyle(fontSize: 11, color: secondaryText),
                           ),
                         ],
                       ),
@@ -148,17 +143,22 @@ class _InteractiveCashFlowComparisonChartState
                 ),
               ),
               const SizedBox(width: 8),
-              // Tip / Indicator interaktif
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                  color: isDark
+                      ? const Color(0xFF334155)
+                      : const Color(0xFFF1F5F9),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.touch_app_outlined, size: 12, color: secondaryText),
+                    Icon(
+                      Icons.touch_app_outlined,
+                      size: 12,
+                      color: secondaryText,
+                    ),
                     const SizedBox(width: 3),
                     Text(
                       'Ketuk bar',
@@ -173,51 +173,71 @@ class _InteractiveCashFlowComparisonChartState
               ),
             ],
           ),
-
           const SizedBox(height: 14),
-
           if (monthlyData.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
               child: Center(child: Text('Belum ada data grafik perbandingan')),
             )
-          else ...[
-            // ── Inline Dynamic Detail Card (Ketika bar diklik) ───
-            if (_selectedIndex != null && _selectedIndex! < monthlyData.length)
-              _buildSelectedMonthDetail(monthlyData[_selectedIndex!], isDark),
+          else
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                _selectedIndex,
+                _showIncome,
+                _showExpense,
+              ]),
+              builder: (context, _) {
+                final selectedIndex = _selectedIndex.value;
+                final showIncome = _showIncome.value;
+                final showExpense = _showExpense.value;
 
-            const SizedBox(height: 12),
-
-            // ── Interactive Legend Buttons (Bisa diklik hijau & merah) ───
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                _buildClickableLegend(
-                  color: const Color(0xFF059669),
-                  label: 'Pemasukan',
-                  isActive: _showIncome,
-                  onTap: () => _toggleFilter(isIncome: true),
-                  isDark: isDark,
-                ),
-                const SizedBox(width: 12),
-                _buildClickableLegend(
-                  color: const Color(0xFFEF4444),
-                  label: 'Pengeluaran',
-                  isActive: _showExpense,
-                  onTap: () => _toggleFilter(isIncome: false),
-                  isDark: isDark,
-                ),
-              ],
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (selectedIndex != null &&
+                        selectedIndex < monthlyData.length)
+                      _buildSelectedMonthDetail(
+                        monthlyData[selectedIndex],
+                        isDark,
+                      ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        _buildClickableLegend(
+                          color: const Color(0xFF059669),
+                          label: 'Pemasukan',
+                          isActive: showIncome,
+                          onTap: () => _toggleFilter(isIncome: true),
+                          isDark: isDark,
+                        ),
+                        const SizedBox(width: 12),
+                        _buildClickableLegend(
+                          color: const Color(0xFFEF4444),
+                          label: 'Pengeluaran',
+                          isActive: showExpense,
+                          onTap: () => _toggleFilter(isIncome: false),
+                          isDark: isDark,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    RepaintBoundary(
+                      child: SizedBox(
+                        height: 148,
+                        child: _buildInteractiveBars(
+                          monthlyData: monthlyData,
+                          selectedIndex: selectedIndex,
+                          showIncome: showIncome,
+                          showExpense: showExpense,
+                          isDark: isDark,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
-
-            const SizedBox(height: 14),
-
-            // ── Interactive Bar Chart ───
-            SizedBox(
-              height: 148,
-              child: _buildInteractiveBars(monthlyData, isDark),
-            ),
-          ],
         ],
       ),
     );
@@ -230,14 +250,16 @@ class _InteractiveCashFlowComparisonChartState
     final net = (item['net'] ?? (inc - exp)).toDouble();
     final isSurplus = net >= 0;
 
-    final detailBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
-    final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
-    final textColor = isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
-    final secondaryText = isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
+    final detailBg =
+        isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    final borderColor =
+        isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final textColor =
+        isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
+    final secondaryText =
+        isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOut,
+    return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
         color: detailBg,
@@ -252,7 +274,11 @@ class _InteractiveCashFlowComparisonChartState
             children: [
               Row(
                 children: [
-                  const Icon(Icons.calendar_today_rounded, size: 12, color: Color(0xFF5B4DFF)),
+                  const Icon(
+                    Icons.calendar_today_rounded,
+                    size: 12,
+                    color: Color(0xFF5B4DFF),
+                  ),
                   const SizedBox(width: 5),
                   Text(
                     'Bulan: $month',
@@ -277,7 +303,9 @@ class _InteractiveCashFlowComparisonChartState
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
-                    color: isSurplus ? const Color(0xFF059669) : const Color(0xFFEF4444),
+                    color: isSurplus
+                        ? const Color(0xFF059669)
+                        : const Color(0xFFEF4444),
                   ),
                 ),
               ),
@@ -286,7 +314,6 @@ class _InteractiveCashFlowComparisonChartState
           const SizedBox(height: 8),
           Row(
             children: [
-              // Pemasukan
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -322,7 +349,6 @@ class _InteractiveCashFlowComparisonChartState
                   ],
                 ),
               ),
-              // Pengeluaran
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,7 +384,6 @@ class _InteractiveCashFlowComparisonChartState
                   ],
                 ),
               ),
-              // Arus Bersih (Net)
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -375,7 +400,9 @@ class _InteractiveCashFlowComparisonChartState
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: isSurplus ? const Color(0xFF059669) : const Color(0xFFEF4444),
+                        color: isSurplus
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFEF4444),
                       ),
                     ),
                   ],
@@ -399,14 +426,16 @@ class _InteractiveCashFlowComparisonChartState
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 200),
+        duration: const Duration(milliseconds: 180),
         opacity: isActive ? 1.0 : 0.4,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
             color: isActive
                 ? color.withOpacity(0.1)
-                : (isDark ? const Color(0xFF334155).withOpacity(0.5) : const Color(0xFFE2E8F0)),
+                : (isDark
+                    ? const Color(0xFF334155).withOpacity(0.5)
+                    : const Color(0xFFE2E8F0)),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: isActive ? color.withOpacity(0.4) : Colors.transparent,
@@ -426,7 +455,9 @@ class _InteractiveCashFlowComparisonChartState
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                  color: isDark ? AppColors.textDarkPrimary : AppColors.textPrimary,
+                  color: isDark
+                      ? AppColors.textDarkPrimary
+                      : AppColors.textPrimary,
                 ),
               ),
             ],
@@ -436,7 +467,13 @@ class _InteractiveCashFlowComparisonChartState
     );
   }
 
-  Widget _buildInteractiveBars(List<dynamic> monthlyData, bool isDark) {
+  Widget _buildInteractiveBars({
+    required List<dynamic> monthlyData,
+    required int? selectedIndex,
+    required bool showIncome,
+    required bool showExpense,
+    required bool isDark,
+  }) {
     double maxVal = 1;
     for (final item in monthlyData) {
       final inc = (item['income'] ?? 0).toDouble();
@@ -446,10 +483,8 @@ class _InteractiveCashFlowComparisonChartState
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
-      children: monthlyData.asMap().entries.map((entry) {
-        final index = entry.key;
-        final item = entry.value;
-
+      children: List.generate(monthlyData.length, (index) {
+        final item = monthlyData[index];
         final month = item['month']?.toString() ?? '';
         final inc = (item['income'] ?? 0).toDouble();
         final exp = (item['expense'] ?? 0).toDouble();
@@ -457,8 +492,8 @@ class _InteractiveCashFlowComparisonChartState
         final incHeight = (inc / maxVal) * 96;
         final expHeight = (exp / maxVal) * 96;
 
-        final isSelected = index == _selectedIndex;
-        final hasSelection = _selectedIndex != null;
+        final isSelected = index == selectedIndex;
+        final hasSelection = selectedIndex != null;
         final double opacity = (hasSelection && !isSelected) ? 0.35 : 1.0;
 
         return Expanded(
@@ -468,9 +503,8 @@ class _InteractiveCashFlowComparisonChartState
             child: Column(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                // Highlight indicator marker di atas bar
                 AnimatedOpacity(
-                  duration: const Duration(milliseconds: 200),
+                  duration: const Duration(milliseconds: 180),
                   opacity: isSelected ? 1.0 : 0.0,
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 4),
@@ -482,92 +516,58 @@ class _InteractiveCashFlowComparisonChartState
                     ),
                   ),
                 ),
-
-                // Bar Group
                 AnimatedOpacity(
-                  duration: const Duration(milliseconds: 200),
+                  duration: const Duration(milliseconds: 180),
                   opacity: opacity,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      // Bar Hijau (Pemasukan)
-                      if (_showIncome)
-                        GestureDetector(
-                          onTap: () => _onMonthTap(index),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 250),
-                            curve: Curves.easeOut,
-                            width: isSelected ? 9.5 : 7.0,
-                            height: max(4.0, incHeight),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF059669),
-                              borderRadius: BorderRadius.circular(4),
-                              boxShadow: isSelected
-                                  ? [
-                                      BoxShadow(
-                                        color: const Color(0xFF059669).withOpacity(0.5),
-                                        blurRadius: 6,
-                                        offset: const Offset(0, 1),
-                                      ),
-                                    ]
-                                  : null,
-                            ),
+                      if (showIncome)
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                          width: isSelected ? 9.5 : 7.0,
+                          height: max(4.0, incHeight),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF059669),
+                            borderRadius: BorderRadius.circular(4),
                           ),
                         ),
-
-                      if (_showIncome && _showExpense)
+                      if (showIncome && showExpense)
                         SizedBox(width: isSelected ? 4 : 3),
-
-                      // Bar Merah (Pengeluaran)
-                      if (_showExpense)
-                        GestureDetector(
-                          onTap: () => _onMonthTap(index),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 250),
-                            curve: Curves.easeOut,
-                            width: isSelected ? 9.5 : 7.0,
-                            height: max(4.0, expHeight),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEF4444),
-                              borderRadius: BorderRadius.circular(4),
-                              boxShadow: isSelected
-                                  ? [
-                                      BoxShadow(
-                                        color: const Color(0xFFEF4444).withOpacity(0.5),
-                                        blurRadius: 6,
-                                        offset: const Offset(0, 1),
-                                      ),
-                                    ]
-                                  : null,
-                            ),
+                      if (showExpense)
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                          width: isSelected ? 9.5 : 7.0,
+                          height: max(4.0, expHeight),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444),
+                            borderRadius: BorderRadius.circular(4),
                           ),
                         ),
                     ],
                   ),
                 ),
-
                 const SizedBox(height: 8),
-
-                // Label Bulan
-                AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 200),
+                Text(
+                  month.length > 3 ? month.substring(0, 3) : month,
                   style: TextStyle(
                     fontSize: isSelected ? 11 : 10,
                     fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
                     color: isSelected
                         ? const Color(0xFF5B4DFF)
-                        : (isDark ? AppColors.textDarkSecondary : AppColors.textSecondary),
-                  ),
-                  child: Text(
-                    month.length > 3 ? month.substring(0, 3) : month,
+                        : (isDark
+                            ? AppColors.textDarkSecondary
+                            : AppColors.textSecondary),
                   ),
                 ),
               ],
             ),
           ),
         );
-      }).toList(),
+      }),
     );
   }
 }

@@ -39,6 +39,22 @@ class ReportExportService {
     return description == null || description.isEmpty ? '-' : description;
   }
 
+  /// Memilih direktori penyimpanan laporan yang aman lintas versi Android:
+  /// - Android (< 10 maupun >= 10): app-specific external storage (`/Android/data/<pkg>/files`)
+  ///   yang tidak membutuhkan izin runtime storage dan kompatibel penuh dengan FileProvider (`open_filex`).
+  /// - Fallback / platform lain: `getApplicationDocumentsDirectory()`.
+  static Future<Directory> _resolveExportDirectory() async {
+    if (Platform.isAndroid) {
+      try {
+        final extDir = await getExternalStorageDirectory();
+        if (extDir != null) {
+          return extDir;
+        }
+      } catch (_) {}
+    }
+    return getApplicationDocumentsDirectory();
+  }
+
   static Future<File> createReport({
     required List<dynamic> transactions,
     required int year,
@@ -74,7 +90,7 @@ class ReportExportService {
       ..sort((a, b) => b.value.compareTo(a.value));
     final period =
         month == null ? 'Tahun $year' : '${_monthNames[month - 1]} $year';
-    final directory = await getApplicationDocumentsDirectory();
+    final directory = await _resolveExportDirectory();
     final safePeriod =
         month == null ? 'Tahun_$year' : '${_monthNames[month - 1]}_$year';
 

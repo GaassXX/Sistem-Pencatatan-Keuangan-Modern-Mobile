@@ -15,6 +15,27 @@ class NotificationService {
   static const String _channelDesc =
       'Notifikasi pengingat catat transaksi harian jam 12.00';
 
+  static const NotificationDetails _dailyReminderDetails = NotificationDetails(
+    android: AndroidNotificationDetails(
+      _channelId,
+      _channelName,
+      channelDescription: _channelDesc,
+      importance: Importance.high,
+      priority: Priority.high,
+      icon: '@mipmap/ic_launcher',
+      color: Color(0xFF7417F6),
+      styleInformation: BigTextStyleInformation(
+        'Kamu belum mencatat transaksi hari ini. Yuk catat sekarang!',
+        summaryText: 'FinChat',
+      ),
+    ),
+    iOS: DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    ),
+  );
+
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
 
@@ -107,26 +128,7 @@ class NotificationService {
       'Hei, jangan lupa catat! 📒',
       'Kamu belum mencatat transaksi hari ini. Yuk catat sekarang!',
       scheduledDate,
-      NotificationDetails(
-        android: AndroidNotificationDetails(
-          _channelId,
-          _channelName,
-          channelDescription: _channelDesc,
-          importance: Importance.high,
-          priority: Priority.high,
-          icon: '@mipmap/ic_launcher',
-          color: const Color(0xFF7417F6),
-          styleInformation: const BigTextStyleInformation(
-            'Kamu belum mencatat transaksi hari ini. Yuk catat sekarang!',
-            summaryText: 'FinChat',
-          ),
-        ),
-        iOS: const DarwinNotificationDetails(
-          presentAlert: true,
-          presentBadge: true,
-          presentSound: true,
-        ),
-      ),
+      _dailyReminderDetails,
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
@@ -184,26 +186,7 @@ class NotificationService {
       'Hei, jangan lupa catat! 📒',
       'Kamu belum mencatat transaksi hari ini. Yuk catat sekarang!',
       tomorrow,
-      NotificationDetails(
-        android: AndroidNotificationDetails(
-          _channelId,
-          _channelName,
-          channelDescription: _channelDesc,
-          importance: Importance.high,
-          priority: Priority.high,
-          icon: '@mipmap/ic_launcher',
-          color: const Color(0xFF7417F6),
-          styleInformation: const BigTextStyleInformation(
-            'Kamu belum mencatat transaksi hari ini. Yuk catat sekarang!',
-            summaryText: 'FinChat',
-          ),
-        ),
-        iOS: const DarwinNotificationDetails(
-          presentAlert: true,
-          presentBadge: true,
-          presentSound: true,
-        ),
-      ),
+      _dailyReminderDetails,
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,

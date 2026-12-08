@@ -6,7 +6,6 @@ import '../../pages/chat_bot_page.dart';
 import '../../pages/savings_page.dart';
 import '../../pages/transaction_detail_page.dart';
 import '../../pages/wallets_page.dart';
-import '../../utils/category_helper.dart';
 import '../../utils/date_helper.dart';
 import '../../utils/format_helper.dart';
 import '../transactions/transaction_card.dart';
