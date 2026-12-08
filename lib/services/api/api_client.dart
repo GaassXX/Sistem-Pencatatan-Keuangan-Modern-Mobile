@@ -203,14 +203,17 @@ class ApiClient {
     required String fieldName,
     required File file,
     bool parseValidationErrors = false,
+    Duration? timeout,
     String fallbackError = 'Gagal mengunggah berkas',
   }) async {
     final request = http.MultipartRequest('POST', targetUri);
     request.headers.addAll(headers());
     request.files.add(await http.MultipartFile.fromPath(fieldName, file.path));
 
-    final streamedResponse = await request.send();
-    final response = await http.Response.fromStream(streamedResponse);
+    final futureResponse = request.send().then(http.Response.fromStream);
+    final response = timeout != null
+        ? await futureResponse.timeout(timeout)
+        : await futureResponse;
     final body = decodeBody(response.body);
 
     if (response.statusCode == 200 && body['success'] == true) {

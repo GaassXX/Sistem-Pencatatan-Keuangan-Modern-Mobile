@@ -19,52 +19,53 @@ class ChatWelcomeBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ValueListenableBuilder<String>(
-            valueListenable: userNameListenable,
-            builder: (_, userName, __) {
-              return RichText(
-                text: TextSpan(
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.45,
-                    color: isDark
-                        ? AppColors.textDarkPrimary
-                        : AppColors.textPrimary,
-                  ),
-                  children: [
-                    const TextSpan(text: 'Halo '),
-                    TextSpan(
-                      text: '$userName! ',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: _primaryBrand,
-                      ),
-                    ),
-                    const TextSpan(
-                      text:
-                          'Ketik transaksi harianmu dengan bahasa santai, atau tap template kilat di bawah:',
-                    ),
-                  ],
-                ),
-              );
-            },
+    return RepaintBoundary(
+      child: Container(
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.surfaceDark : Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isDark ? AppColors.borderDark : AppColors.borderLight,
           ),
-          const SizedBox(height: 14),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ValueListenableBuilder<String>(
+              valueListenable: userNameListenable,
+              builder: (_, userName, __) {
+                return RichText(
+                  text: TextSpan(
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.45,
+                      color: isDark
+                          ? AppColors.textDarkPrimary
+                          : AppColors.textPrimary,
+                    ),
+                    children: [
+                      const TextSpan(text: 'Halo '),
+                      TextSpan(
+                        text: '$userName! ',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: _primaryBrand,
+                        ),
+                      ),
+                      const TextSpan(
+                        text:
+                            'Ketik transaksi santai, tap template kilat, atau scan struk / m-banking di bawah:',
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 _QuickTemplateCard(
                   icon: Icons.restaurant_rounded,
@@ -75,7 +76,6 @@ class ChatWelcomeBubble extends StatelessWidget {
                   isDark: isDark,
                   onTap: () => onSelectQuickTemplate('Makan siang 15rb'),
                 ),
-                const SizedBox(width: 8),
                 _QuickTemplateCard(
                   icon: Icons.directions_car_rounded,
                   iconBg: const Color(0xFFFFE4E6),
@@ -85,7 +85,6 @@ class ChatWelcomeBubble extends StatelessWidget {
                   isDark: isDark,
                   onTap: () => onSelectQuickTemplate('Bensin motor 50rb'),
                 ),
-                const SizedBox(width: 8),
                 _QuickTemplateCard(
                   icon: Icons.payments_rounded,
                   iconBg: const Color(0xFFFEF3C7),
@@ -97,8 +96,8 @@ class ChatWelcomeBubble extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -129,10 +128,10 @@ class _QuickTemplateCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(16),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
           color: isDark ? const Color(0xFF1E293B) : Colors.white,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
           ),
@@ -141,15 +140,15 @@ class _QuickTemplateCard extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 30,
-              height: 30,
+              width: 28,
+              height: 28,
               decoration: BoxDecoration(
                 color: iconBg,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Icon(icon, size: 16, color: iconColor),
+              child: Icon(icon, size: 15, color: iconColor),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 7),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,

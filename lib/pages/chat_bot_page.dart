@@ -1,12 +1,18 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../constants/app_colors.dart';
 import '../models/chat_message.dart';
 import '../services/api_service.dart';
+import '../services/permission_service.dart';
 import '../utils/category_helper.dart';
 import '../utils/chat_nominal_parser.dart';
 import '../widgets/chat_bot/chat_confirmation_card.dart';
 import '../widgets/chat_bot/chat_input_bar.dart';
+import '../widgets/chat_bot/chat_receipt_draft_card.dart';
+import '../widgets/chat_bot/chat_scan_source_sheet.dart';
 import '../widgets/chat_bot/chat_transaction_card.dart';
 import '../widgets/chat_bot/chat_user_bubble.dart';
 import '../widgets/chat_bot/chat_welcome_bubble.dart';
@@ -27,18 +33,29 @@ class _ChatBotPageState extends State<ChatBotPage> {
   final TextEditingController _textController = TextEditingController();
   final FocusNode _inputFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
+  final ImagePicker _imagePicker = ImagePicker();
 
   final List<ChatMessage> _messages = [];
+  final List<String> _tempReceiptPaths = [];
   final ValueNotifier<int> _messagesVersion = ValueNotifier<int>(0);
   final ValueNotifier<bool> _isSending = ValueNotifier<bool>(false);
+  final ValueNotifier<String> _sendingStatusText =
+      ValueNotifier<String>('Bot sedang memproses transaksi...');
   final ValueNotifier<bool> _hasInputText = ValueNotifier<bool>(false);
   final ValueNotifier<String> _userName = ValueNotifier<String>('Sobat FinChat');
+  final ValueNotifier<List<Map<String, dynamic>>> _activeWallets =
+      ValueNotifier<List<Map<String, dynamic>>>(const []);
+  final ValueNotifier<List<Map<String, dynamic>>> _expenseCategories =
+      ValueNotifier<List<Map<String, dynamic>>>(const []);
+  final ValueNotifier<List<Map<String, dynamic>>> _incomeCategories =
+      ValueNotifier<List<Map<String, dynamic>>>(const []);
 
   @override
   void initState() {
     super.initState();
     _textController.addListener(_onInputChanged);
     _loadUserProfile();
+    _loadDraftReferenceData();
     _initWelcomeMessage();
   }
 
@@ -61,11 +78,54 @@ class _ChatBotPageState extends State<ChatBotPage> {
     }
   }
 
+  Future<void> _loadDraftReferenceData() async {
+    await Future.wait([
+      _loadActiveWallets(),
+      _loadCategories(),
+    ]);
+  }
+
+  Future<void> _loadActiveWallets() async {
+    try {
+      final data = await ApiService.getWallets(includeArchived: false);
+      final rawList = data['wallets'];
+      if (rawList is List && mounted) {
+        _activeWallets.value = rawList
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .where((w) => w['is_archived'] != true)
+            .toList(growable: false);
+      }
+    } catch (_) {
+      // Tetap biarkan kosong; akan dicoba muat ulang saat scan
+    }
+  }
+
+  Future<void> _loadCategories() async {
+    try {
+      final results = await Future.wait([
+        ApiService.getCategories('expense'),
+        ApiService.getCategories('income'),
+      ]);
+      if (!mounted) return;
+      _expenseCategories.value = results[0]
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList(growable: false);
+      _incomeCategories.value = results[1]
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList(growable: false);
+    } catch (_) {
+      // Tetap biarkan kosong; akan dicoba muat ulang saat scan
+    }
+  }
+
   void _initWelcomeMessage() {
     _messages.add(
       ChatMessage(
         text:
-            'Halo! Ketik transaksi harianmu dengan bahasa santai, atau tap template kilat di bawah:',
+            'Halo! Ketik transaksi santai, tap template kilat, atau scan struk / m-banking di bawah:',
         isUser: false,
         timestamp: DateTime.now(),
       ),
@@ -76,16 +136,33 @@ class _ChatBotPageState extends State<ChatBotPage> {
     _messagesVersion.value++;
   }
 
+  void _deleteTempFileSilently(String path) {
+    try {
+      final file = File(path);
+      if (file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
+    for (final path in _tempReceiptPaths) {
+      _deleteTempFileSilently(path);
+    }
+    _tempReceiptPaths.clear();
     _textController.removeListener(_onInputChanged);
     _textController.dispose();
     _inputFocusNode.dispose();
     _scrollController.dispose();
     _messagesVersion.dispose();
     _isSending.dispose();
+    _sendingStatusText.dispose();
     _hasInputText.dispose();
     _userName.dispose();
+    _activeWallets.dispose();
+    _expenseCategories.dispose();
+    _incomeCategories.dispose();
     super.dispose();
   }
 
@@ -145,6 +222,7 @@ class _ChatBotPageState extends State<ChatBotPage> {
   }
 
   Future<void> _sendToBackend(String text) async {
+    _sendingStatusText.value = 'Bot sedang memproses transaksi...';
     if (!_isSending.value) {
       _isSending.value = true;
     }
@@ -244,6 +322,200 @@ class _ChatBotPageState extends State<ChatBotPage> {
     _inputFocusNode.requestFocus();
   }
 
+  Future<void> _openScanSourceSheet() async {
+    if (_isSending.value) return;
+    _inputFocusNode.unfocus();
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: isDark ? AppColors.surfaceDark : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => ChatScanSourceSheet(
+        isDark: isDark,
+        onPickCamera: () => Navigator.pop(sheetCtx, ImageSource.camera),
+        onPickGallery: () => Navigator.pop(sheetCtx, ImageSource.gallery),
+      ),
+    );
+
+    if (source == null || !mounted) return;
+    await _pickAndScanReceipt(source);
+  }
+
+  Future<void> _pickAndScanReceipt(ImageSource source) async {
+    if (_isSending.value) return;
+
+    final bool granted;
+    if (source == ImageSource.camera) {
+      granted = await PermissionService.requestCameraPermission(context);
+    } else {
+      granted = await PermissionService.requestPhotosPermission(context);
+    }
+    if (!granted || !mounted) return;
+
+    final XFile? picked;
+    try {
+      picked = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 960,
+        maxHeight: 1280,
+        imageQuality: 75,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal membuka gambar: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+      return;
+    }
+
+    if (picked == null) return;
+    if (!mounted) {
+      _deleteTempFileSilently(picked.path);
+      return;
+    }
+    _tempReceiptPaths.add(picked.path);
+
+    // Pastikan daftar dompet & kategori siap untuk kartu pratinjau
+    if (_activeWallets.value.isEmpty || _expenseCategories.value.isEmpty) {
+      await _loadDraftReferenceData();
+      if (!mounted) return;
+    }
+
+    _messages.add(
+      ChatMessage(
+        text: source == ImageSource.camera
+            ? 'Scan Struk Belanja'
+            : 'Scan Struk / Screenshot M-Banking',
+        isUser: true,
+        timestamp: DateTime.now(),
+        imagePath: picked.path,
+      ),
+    );
+    _notifyMessagesChanged();
+    _sendingStatusText.value = 'Memindai struk & membaca teks OCR...';
+    _isSending.value = true;
+    _scrollToBottom();
+
+    try {
+      final res = await ApiService.scanReceipt(File(picked.path));
+      final message = res['message']?.toString() ??
+          'Struk berhasil dipindai. Periksa detail sebelum menyimpan.';
+      final data = res['data'] is Map<String, dynamic>
+          ? Map<String, dynamic>.from(res['data'] as Map<String, dynamic>)
+          : null;
+
+      if (!mounted) return;
+      if (data == null) {
+        throw Exception(
+          'Hasil pindai tidak terbaca. Coba foto ulang atau ketik manual.',
+        );
+      }
+
+      _messages.add(
+        ChatMessage(
+          text: message,
+          isUser: false,
+          timestamp: DateTime.now(),
+          draftData: data,
+        ),
+      );
+      _notifyMessagesChanged();
+    } catch (e) {
+      if (!mounted) return;
+      final errorMsg = e.toString().replaceFirst('Exception: ', '').trim();
+      _messages.add(
+        ChatMessage(
+          text:
+              '$errorMsg\n\nTips: Pastikan tulisan total di struk/screenshot terlihat jelas dan tidak terpotong, atau ketik transaksi secara manual.',
+          isUser: false,
+          timestamp: DateTime.now(),
+          isError: true,
+        ),
+      );
+      _notifyMessagesChanged();
+    } finally {
+      if (mounted) {
+        _isSending.value = false;
+        _sendingStatusText.value = 'Bot sedang memproses transaksi...';
+        _scrollToBottom();
+      }
+    }
+  }
+
+  Future<bool> _saveReceiptDraft(
+    ChatMessage draftMsg,
+    ReceiptDraftPayload payload,
+  ) async {
+    try {
+      final res = await ApiService.createTransaction(
+        type: payload.type,
+        amount: payload.amount,
+        description: payload.description,
+        categoryId: payload.categoryId,
+        source: payload.walletType ?? 'cash',
+        walletId: payload.walletId,
+        date: payload.date,
+      );
+
+      if (!mounted) return false;
+
+      final rawData = res['data'] is Map
+          ? Map<String, dynamic>.from(res['data'] as Map)
+          : <String, dynamic>{};
+
+      final savedWalletName =
+          rawData['wallet_name']?.toString() ?? payload.walletName ?? 'Dompet';
+      final enrichedTxData = <String, dynamic>{
+        ...rawData,
+        'type': payload.type,
+        'amount': payload.amount,
+        'description': payload.description,
+        'category': payload.categoryName,
+        'category_id': payload.categoryId,
+        'wallet_id': rawData['wallet_id'] ?? payload.walletId,
+        'wallet_name': savedWalletName,
+        'source': payload.walletType ?? 'cash',
+        'source_label': savedWalletName,
+        'date': rawData['date'] ?? payload.date,
+      };
+
+      draftMsg.isDraftSaved = true;
+      _messages.add(
+        ChatMessage(
+          text: res['message']?.toString() ?? 'Transaksi berhasil disimpan!',
+          isUser: false,
+          timestamp: DateTime.now(),
+          transactionData: enrichedTxData,
+        ),
+      );
+      _notifyMessagesChanged();
+      _scrollToBottom();
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      final errorMsg = e.toString().replaceFirst('Exception: ', '').trim();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal menyimpan transaksi: $errorMsg'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+      return false;
+    }
+  }
+
+  void _discardReceiptDraft(ChatMessage draftMsg) {
+    if (draftMsg.isDraftSaved || draftMsg.isDraftDiscarded) return;
+    draftMsg.isDraftDiscarded = true;
+    _notifyMessagesChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -332,6 +604,7 @@ class _ChatBotPageState extends State<ChatBotPage> {
         ),
       ),
       body: SafeArea(
+        bottom: false,
         child: Column(
           children: [
             Padding(
@@ -391,6 +664,7 @@ class _ChatBotPageState extends State<ChatBotPage> {
             ),
             ChatTypingIndicator(
               isSendingListenable: _isSending,
+              statusTextListenable: _sendingStatusText,
               isDark: isDark,
             ),
             ChatInputBar(
@@ -400,6 +674,7 @@ class _ChatBotPageState extends State<ChatBotPage> {
               hasTextListenable: _hasInputText,
               isDark: isDark,
               onSend: _sendMessage,
+              onScanReceipt: _openScanSourceSheet,
             ),
           ],
         ),
@@ -417,6 +692,19 @@ class _ChatBotPageState extends State<ChatBotPage> {
         userNameListenable: _userName,
         isDark: isDark,
         onSelectQuickTemplate: _sendMessage,
+      );
+    }
+
+    if (msg.draftData != null) {
+      return ChatReceiptDraftCard(
+        key: ObjectKey(msg),
+        message: msg,
+        isDark: isDark,
+        walletsListenable: _activeWallets,
+        expenseCategoriesListenable: _expenseCategories,
+        incomeCategoriesListenable: _incomeCategories,
+        onSaveDraft: (payload) => _saveReceiptDraft(msg, payload),
+        onDiscardDraft: () => _discardReceiptDraft(msg),
       );
     }
 

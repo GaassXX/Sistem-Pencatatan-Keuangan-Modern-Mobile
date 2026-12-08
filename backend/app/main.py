@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import os
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
@@ -14,6 +15,7 @@ from app.routers import (
     auth, dashboard, categories, wallets, 
     transactions, debts, savings, budgets, chatbot, reports
 )
+from app.services.receipt_ocr_service import preload_ocr_engine_in_background
 
 # Inisialisasi tabel database dengan aman (Koeksistensi dengan Laravel)
 try:
@@ -23,6 +25,7 @@ try:
         with engine.connect() as conn:
             for sqlite_ddl in [
                 "ALTER TABLE categories ADD COLUMN is_neutral BOOLEAN DEFAULT 0",
+                "ALTER TABLE categories ADD COLUMN created_by INT NULL DEFAULT 1",
                 "ALTER TABLE saving_deposits ADD COLUMN wallet_id INT NULL",
             ]:
                 try:
@@ -87,10 +90,18 @@ try:
 except Exception as e:
     print(f"[Startup Warning] Error creating tables / seeding: {e}")
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Preload model RapidOCR di background thread agar bebas delay cold start
+    preload_ocr_engine_in_background()
+    yield
+
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="Backend REST API untuk Aplikasi Mobile FinChat (Sistem Pencatatan Keuangan Modern)",
+    lifespan=lifespan,
     docs_url=None if settings.is_production else "/docs",
     redoc_url=None if settings.is_production else "/redoc",
     openapi_url=None if settings.is_production else "/openapi.json",
@@ -168,6 +179,7 @@ app.include_router(debts.router)
 app.include_router(savings.router)
 app.include_router(budgets.router)
 app.include_router(chatbot.router)
+app.include_router(chatbot.alias_router)
 app.include_router(reports.router)
 
 @app.get("/")

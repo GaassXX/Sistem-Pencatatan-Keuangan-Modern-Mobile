@@ -237,6 +237,9 @@ class ApiService {
   static Future<Map<String, dynamic>> sendChatMessage(String message) =>
       ChatBotApiService.sendChatMessage(message);
 
+  static Future<Map<String, dynamic>> scanReceipt(File imageFile) =>
+      ChatBotApiService.scanReceipt(imageFile);
+
   // ── Debts (Utang & Piutang) ───────────────────────────────
   static Future<Map<String, dynamic>> getDebts({
     String? type,

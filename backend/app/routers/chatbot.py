@@ -1,13 +1,26 @@
 import re
 from datetime import date
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.models import Income, Expense, Category, Wallet, User
 from app.schemas.schemas import ChatBotRequest
+from app.services.receipt_ocr_service import (
+    MAX_RECEIPT_SIZE_BYTES,
+    MAX_RECEIPT_SIZE_MB,
+    OcrEngineUnavailableError,
+    ReceiptTooLargeError,
+    ReceiptUnreadableError,
+    ReceiptValidationError,
+    scan_receipt_bytes,
+)
 
 router = APIRouter(prefix="/api/chat-bot", tags=["ChatBot (Rule-Based Parser)"])
+alias_router = APIRouter(prefix="/api/chatbot", tags=["ChatBot (Rule-Based Parser)"])
+
+_RECEIPT_UPLOAD_CHUNK_SIZE = 64 * 1024
 
 def extract_amount(text: str) -> float:
     # 50k, 50rb, 20.000, 20000
@@ -151,3 +164,103 @@ def parse_and_save_chatbot_message(
             "date": tx_date.isoformat()
         }
     }
+
+
+async def _handle_scan_receipt(
+    file: UploadFile,
+    current_user: User,
+    db: Session,
+):
+    """Memproses gambar struk/m-banking sepenuhnya di memori & mengembalikan draft pratinjau."""
+    try:
+        buffer = bytearray()
+        while True:
+            chunk = await file.read(_RECEIPT_UPLOAD_CHUNK_SIZE)
+            if not chunk:
+                break
+            buffer.extend(chunk)
+            if len(buffer) > MAX_RECEIPT_SIZE_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Ukuran gambar maksimal {MAX_RECEIPT_SIZE_MB} MB.",
+                )
+
+        image_bytes = bytes(buffer)
+        filename = file.filename
+    finally:
+        await file.close()
+
+    # Ambil dompet aktif & kategori pengeluaran milik sistem/user sebagai dict murni (aman lintas thread)
+    wallets = (
+        db.query(Wallet)
+        .filter(Wallet.user_id == current_user.id, Wallet.is_archived == False)
+        .order_by(Wallet.id.asc())
+        .all()
+    )
+    active_wallets = [
+        {"id": w.id, "name": w.name, "type": w.type}
+        for w in wallets
+    ]
+
+    categories = (
+        db.query(Category)
+        .filter(
+            Category.is_active == True,
+            Category.is_neutral == False,
+            Category.type == "expense",
+        )
+        .order_by(Category.id.asc())
+        .all()
+    )
+    active_categories = [
+        {"id": c.id, "name": c.name, "type": c.type}
+        for c in categories
+    ]
+
+    try:
+        draft = await run_in_threadpool(
+            scan_receipt_bytes,
+            filename,
+            image_bytes,
+            active_wallets,
+            active_categories,
+        )
+    except ReceiptTooLargeError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=str(exc),
+        )
+    except (ReceiptValidationError, ReceiptUnreadableError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        )
+    except OcrEngineUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+        )
+
+    return {
+        "success": True,
+        "message": "Struk berhasil dipindai. Periksa detail transaksi dan pilih sumber dompet sebelum menyimpan.",
+        "data": draft,
+    }
+
+
+@router.post("/scan-receipt")
+async def scan_receipt_endpoint(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return await _handle_scan_receipt(file=file, current_user=current_user, db=db)
+
+
+@alias_router.post("/scan-receipt", include_in_schema=False)
+async def scan_receipt_alias_endpoint(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return await _handle_scan_receipt(file=file, current_user=current_user, db=db)

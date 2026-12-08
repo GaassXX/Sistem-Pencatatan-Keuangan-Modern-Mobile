@@ -5,6 +5,13 @@ import '../../constants/app_colors.dart';
 import '../../services/api_service.dart';
 import '../../services/report_export_service.dart';
 import '../../utils/report_calculator.dart';
+import 'report_month_picker_sheet.dart';
+
+enum _ExportPeriodMode {
+  thisMonth,
+  customMonth,
+  fullYear,
+}
 
 class ExportReportModal extends StatefulWidget {
   final DateTime selectedMonth;
@@ -19,34 +26,84 @@ class ExportReportModal extends StatefulWidget {
 }
 
 class _ExportReportModalState extends State<ExportReportModal> {
-  final ValueNotifier<bool> _isFullYear = ValueNotifier<bool>(false);
+  late final ValueNotifier<_ExportPeriodMode> _periodMode;
+  late final ValueNotifier<DateTime> _customMonth;
   final ValueNotifier<String> _selectedFormat = ValueNotifier<String>('pdf');
   final ValueNotifier<bool> _isDownloading = ValueNotifier<bool>(false);
   final ValueNotifier<String?> _errorMessage = ValueNotifier<String?>(null);
 
-  String get _currentMonthName =>
-      ReportCalculator.monthsFull[widget.selectedMonth.month - 1];
-  int get _year => widget.selectedMonth.year;
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    final isCurrentMonth = widget.selectedMonth.year == now.year &&
+        widget.selectedMonth.month == now.month;
+    _periodMode = ValueNotifier<_ExportPeriodMode>(
+      isCurrentMonth
+          ? _ExportPeriodMode.thisMonth
+          : _ExportPeriodMode.customMonth,
+    );
+    _customMonth = ValueNotifier<DateTime>(
+      DateTime(widget.selectedMonth.year, widget.selectedMonth.month),
+    );
+  }
 
   @override
   void dispose() {
-    _isFullYear.dispose();
+    _periodMode.dispose();
+    _customMonth.dispose();
     _selectedFormat.dispose();
     _isDownloading.dispose();
     _errorMessage.dispose();
     super.dispose();
   }
 
+  Future<void> _pickCustomMonth() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final picked = await showModalBottomSheet<DateTime>(
+      context: context,
+      backgroundColor: isDark ? AppColors.surfaceDark : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => ReportMonthPickerSheet(
+        initialSelectedMonth: _customMonth.value,
+      ),
+    );
+
+    if (picked == null || !mounted) return;
+    _customMonth.value = DateTime(picked.year, picked.month);
+    _periodMode.value = _ExportPeriodMode.customMonth;
+  }
+
   Future<void> _handleDownload() async {
     _isDownloading.value = true;
     _errorMessage.value = null;
+
+    final now = DateTime.now();
+    final int exportYear;
+    final int? exportMonth;
+    switch (_periodMode.value) {
+      case _ExportPeriodMode.thisMonth:
+        exportYear = now.year;
+        exportMonth = now.month;
+        break;
+      case _ExportPeriodMode.customMonth:
+        exportYear = _customMonth.value.year;
+        exportMonth = _customMonth.value.month;
+        break;
+      case _ExportPeriodMode.fullYear:
+        exportYear = _customMonth.value.year;
+        exportMonth = null;
+        break;
+    }
 
     try {
       final transactions = await ApiService.getTransactions();
       final file = await ReportExportService.createReport(
         transactions: transactions,
-        year: _year,
-        month: _isFullYear.value ? null : widget.selectedMonth.month,
+        year: exportYear,
+        month: exportMonth,
         format: _selectedFormat.value,
       );
 
@@ -93,6 +150,9 @@ class _ExportReportModalState extends State<ExportReportModal> {
         isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
     final secondaryText =
         isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
+    final now = DateTime.now();
+    final thisMonthLabel =
+        '${ReportCalculator.monthsFull[now.month - 1]} ${now.year}';
 
     return Container(
       padding: EdgeInsets.only(
@@ -209,31 +269,49 @@ class _ExportReportModalState extends State<ExportReportModal> {
               ),
             ),
             const SizedBox(height: 8),
-            ValueListenableBuilder<bool>(
-              valueListenable: _isFullYear,
-              builder: (_, isFullYear, __) {
-                return Row(
+            ListenableBuilder(
+              listenable: Listenable.merge([_periodMode, _customMonth]),
+              builder: (_, __) {
+                final mode = _periodMode.value;
+                final custom = _customMonth.value;
+                final customLabel =
+                    '${ReportCalculator.monthsFull[custom.month - 1]} ${custom.year}';
+
+                return Column(
                   children: [
-                    Expanded(
-                      child: _ExportPeriodOption(
-                        title: 'Bulan Ini',
-                        subtitle: '$_currentMonthName $_year',
-                        isSelected: !isFullYear,
-                        icon: Icons.calendar_month_outlined,
-                        onTap: () => _isFullYear.value = false,
-                        isDark: isDark,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _ExportPeriodOption(
+                            title: 'Bulan Ini',
+                            subtitle: thisMonthLabel,
+                            isSelected: mode == _ExportPeriodMode.thisMonth,
+                            icon: Icons.calendar_month_outlined,
+                            onTap: () =>
+                                _periodMode.value = _ExportPeriodMode.thisMonth,
+                            isDark: isDark,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _ExportPeriodOption(
+                            title: '1 Tahun Penuh',
+                            subtitle: 'Tahun ${custom.year} (Jan - Des)',
+                            isSelected: mode == _ExportPeriodMode.fullYear,
+                            icon: Icons.date_range_outlined,
+                            onTap: () =>
+                                _periodMode.value = _ExportPeriodMode.fullYear,
+                            isDark: isDark,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _ExportPeriodOption(
-                        title: '1 Tahun Penuh',
-                        subtitle: 'Tahun $_year (Jan - Des)',
-                        isSelected: isFullYear,
-                        icon: Icons.date_range_outlined,
-                        onTap: () => _isFullYear.value = true,
-                        isDark: isDark,
-                      ),
+                    const SizedBox(height: 10),
+                    _CustomMonthOptionCard(
+                      isSelected: mode == _ExportPeriodMode.customMonth,
+                      selectedMonthLabel: customLabel,
+                      isDark: isDark,
+                      onTap: _pickCustomMonth,
                     ),
                   ],
                 );
@@ -257,7 +335,7 @@ class _ExportReportModalState extends State<ExportReportModal> {
                     Expanded(
                       child: _ExportFormatOption(
                         label: 'Dokumen PDF (.pdf)',
-                        description: 'Ringkasan visual siap cetak/arsip',
+                        description: 'Ringkasan siap cetak & arsip',
                         icon: Icons.picture_as_pdf_outlined,
                         iconColor: const Color(0xFFEF4444),
                         isSelected: selectedFormat == 'pdf',
@@ -320,13 +398,34 @@ class _ExportReportModalState extends State<ExportReportModal> {
             ListenableBuilder(
               listenable: Listenable.merge([
                 _isDownloading,
-                _isFullYear,
+                _periodMode,
+                _customMonth,
                 _selectedFormat,
               ]),
               builder: (_, __) {
                 final isDownloading = _isDownloading.value;
-                final isFullYear = _isFullYear.value;
-                final formatUpper = _selectedFormat.value.toUpperCase();
+                final mode = _periodMode.value;
+                final custom = _customMonth.value;
+                final formatLabel =
+                    _selectedFormat.value == 'excel' ? 'XLSX' : 'PDF';
+
+                final String buttonLabel;
+                switch (mode) {
+                  case _ExportPeriodMode.thisMonth:
+                    buttonLabel =
+                        'Unduh Laporan $thisMonthLabel ($formatLabel)';
+                    break;
+                  case _ExportPeriodMode.customMonth:
+                    final monthName =
+                        ReportCalculator.monthsFull[custom.month - 1];
+                    buttonLabel =
+                        'Unduh Laporan $monthName ${custom.year} ($formatLabel)';
+                    break;
+                  case _ExportPeriodMode.fullYear:
+                    buttonLabel =
+                        'Unduh Laporan Tahun ${custom.year} ($formatLabel)';
+                    break;
+                }
 
                 return SizedBox(
                   width: double.infinity,
@@ -346,9 +445,9 @@ class _ExportReportModalState extends State<ExportReportModal> {
                             ),
                           )
                         : Text(
-                            isFullYear
-                                ? 'Unduh Laporan Tahun $_year ($formatUpper)'
-                                : 'Unduh Laporan $_currentMonthName ($formatUpper)',
+                            buttonLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
@@ -365,6 +464,115 @@ class _ExportReportModalState extends State<ExportReportModal> {
                   ),
                 );
               },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomMonthOptionCard extends StatelessWidget {
+  final bool isSelected;
+  final String selectedMonthLabel;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _CustomMonthOptionCard({
+    required this.isSelected,
+    required this.selectedMonthLabel,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? const Color(0xFF5B4DFF).withOpacity(isDark ? 0.25 : 0.08)
+              : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC)),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected
+                ? const Color(0xFF5B4DFF)
+                : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+            width: isSelected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.edit_calendar_outlined,
+              size: 18,
+              color: isSelected
+                  ? const Color(0xFF5B4DFF)
+                  : (isDark ? Colors.white60 : Colors.grey),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Custom Bulan',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: isSelected
+                          ? const Color(0xFF5B4DFF)
+                          : (isDark
+                              ? AppColors.textDarkPrimary
+                              : AppColors.textPrimary),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isSelected
+                        ? '$selectedMonthLabel • Ketuk untuk ubah'
+                        : 'Pilih bulan & tahun tertentu',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: isDark
+                          ? AppColors.textDarkSecondary
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF5B4DFF)
+                    .withOpacity(isSelected ? 0.16 : 0.10),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    isSelected ? 'Ubah' : 'Pilih',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF5B4DFF),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 14,
+                    color: Color(0xFF5B4DFF),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

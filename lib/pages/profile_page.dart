@@ -19,6 +19,7 @@ import '../widgets/profile/profile_card.dart';
 import '../widgets/profile/stat_card.dart';
 import '../widgets/profile/theme_picker_sheet.dart';
 import 'budget_page.dart';
+import 'guide_page.dart';
 import 'login_page.dart';
 import 'savings_page.dart';
 import 'wallets_page.dart';
@@ -36,8 +37,6 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  final ValueNotifier<bool> _biometricEnabled = ValueNotifier<bool>(false);
-
   bool _loading = true;
   late User _currentUser;
 
@@ -51,12 +50,6 @@ class _ProfilePageState extends State<ProfilePage> {
     _currentUser = widget.user;
     _loadStats();
     _fetchFreshProfile();
-  }
-
-  @override
-  void dispose() {
-    _biometricEnabled.dispose();
-    super.dispose();
   }
 
   Future<void> _fetchFreshProfile() async {
@@ -174,7 +167,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 const SizedBox(height: 10),
                 _buildPreferenceCard(),
                 const SizedBox(height: 24),
-                _buildSectionHeader('KEAMANAN & PRIVASI', ''),
+                _buildSectionHeader('KEAMANAN & BANTUAN', ''),
                 const SizedBox(height: 10),
                 _buildSecurityCard(),
                 const SizedBox(height: 24),
@@ -373,21 +366,19 @@ class _ProfilePageState extends State<ProfilePage> {
     return MenuCard(
       cardColor: cardColor,
       children: [
-        ValueListenableBuilder<bool>(
-          valueListenable: _biometricEnabled,
-          builder: (_, biometricEnabled, __) {
-            return MenuItemWithSwitch(
-              icon: Icons.fingerprint_rounded,
-              title: 'Kunci Aplikasi Biometrik',
-              subtitle: 'Sidik jari & Face ID',
-              value: biometricEnabled,
-              onChanged: (val) => _biometricEnabled.value = val,
-              softLime: softLime,
-              limeColor: limeColor,
-              primaryText: primaryText,
-              secondaryText: secondaryText,
+        MenuItem(
+          icon: Icons.menu_book_rounded,
+          title: 'Panduan Penggunaan',
+          subtitle: 'Cara pakai FinChat & tips cepat',
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const GuidePage()),
             );
           },
+          softLime: softLime,
+          primaryText: primaryText,
+          secondaryText: secondaryText,
         ),
         const Divider(height: 1, indent: 54),
         MenuItem(
@@ -463,6 +454,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _pickAndUploadAvatar(ImageSource source) async {
     Navigator.pop(context);
     if (!mounted) return;
+    File? tempFile;
     try {
       final bool hasPermission;
       if (source == ImageSource.camera) {
@@ -483,7 +475,9 @@ class _ProfilePageState extends State<ProfilePage> {
         imageQuality: ChangePhotoSheet.avatarImageQuality,
       );
 
-      if (pickedFile == null || !mounted) return;
+      if (pickedFile == null) return;
+      tempFile = File(pickedFile.path);
+      if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -505,7 +499,7 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
       );
 
-      final res = await ApiService.uploadAvatar(File(pickedFile.path));
+      final res = await ApiService.uploadAvatar(tempFile);
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -538,6 +532,14 @@ class _ProfilePageState extends State<ProfilePage> {
           backgroundColor: Colors.red,
         ),
       );
+    } finally {
+      if (tempFile != null) {
+        try {
+          if (await tempFile.exists()) {
+            await tempFile.delete();
+          }
+        } catch (_) {}
+      }
     }
   }
 

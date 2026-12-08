@@ -15,6 +15,13 @@ migrate_working_dir/
 **/__pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
+**/.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+*.onnx
 venv/
 backend/venv/
 ENV/
@@ -24,14 +31,23 @@ backend/.venv/
 
 # Environment Variables & Secrets (SANGAT PENTING: JANGAN DI-PUSH)
 .env
+.env.*
 backend/.env
+backend/.env.*
 *.env
 !*.env.example
+!.env.example
 !backend/.env.example
 
 # Local Databases (Data lokal user)
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
 backend/*.db
 backend/*.sqlite
@@ -60,14 +76,26 @@ uploads/
 /build/
 build/
 
-# Android Local & Secrets
+# Android & iOS Local, Signing Keys & Release Binaries
 /android/app/debug
 /android/app/profile
 /android/app/release
 /android/key.properties
+**/key.properties
 /android/local.properties
 /android/.gradle/
 .gradle/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+google-services.json
+GoogleService-Info.plist
+*.apk
+*.aab
+*.ipa
 
 # Symbolication & Obfuscation
 app.*.symbols
