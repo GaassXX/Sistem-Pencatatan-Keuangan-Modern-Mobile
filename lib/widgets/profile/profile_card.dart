@@ -39,6 +39,8 @@ class ProfileCard extends StatelessWidget {
     final avatarIcon = isDarkMode ? const Color(0xFFA5B4FC) : AppColors.primaryBrand;
     final badgeBg = isDarkMode ? const Color(0xFF312E81) : const Color(0xFFEEF2FF);
     final badgeFg = isDarkMode ? const Color(0xFFA5B4FC) : AppColors.primaryBrand;
+    final avatarCacheSize =
+        (68 * MediaQuery.devicePixelRatioOf(context)).round().clamp(128, 256);
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -79,6 +81,8 @@ class ProfileCard extends StatelessWidget {
                             ? Image.network(
                                 ApiService.getFullAvatarUrl(user.avatarUrl),
                                 fit: BoxFit.cover,
+                                cacheWidth: avatarCacheSize,
+                                cacheHeight: avatarCacheSize,
                                 errorBuilder: (_, __, ___) => Icon(
                                   Icons.person_rounded,
                                   size: 38,

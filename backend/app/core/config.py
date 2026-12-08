@@ -23,6 +23,28 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200
     USE_SQLITE_FALLBACK: bool = True
 
+    # Folder penyimpanan upload (bisa diarahkan keluar folder proyek via .env, misal /tmp/finchat_uploads)
+    UPLOAD_DIR: str = ""
+    MAX_AVATAR_SIZE_MB: int = 2
+
+    @property
+    def resolved_upload_dir(self) -> Path:
+        raw = (self.UPLOAD_DIR or "").strip()
+        if raw:
+            path = Path(raw).expanduser()
+            if not path.is_absolute():
+                path = _BACKEND_DIR / path
+            return path.resolve()
+        return (_BACKEND_DIR / "uploads").resolve()
+
+    @property
+    def avatar_upload_dir(self) -> Path:
+        return self.resolved_upload_dir / "avatars"
+
+    @property
+    def max_avatar_size_bytes(self) -> int:
+        return max(1, self.MAX_AVATAR_SIZE_MB) * 1024 * 1024
+
     def validate_security(self):
         # Key dianggap aman jika panjangnya >= 32 karakter dan bukan placeholder
         placeholder_keywords = [

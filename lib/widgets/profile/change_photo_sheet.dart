@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
 class ChangePhotoSheet extends StatelessWidget {
+  static const double avatarMaxWidth = 512;
+  static const double avatarMaxHeight = 512;
+  static const int avatarImageQuality = 75;
+
   final bool hasAvatar;
   final Color primaryText;
   final Color secondaryText;

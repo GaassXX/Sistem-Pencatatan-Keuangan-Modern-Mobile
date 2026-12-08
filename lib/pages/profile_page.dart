@@ -478,9 +478,9 @@ class _ProfilePageState extends State<ProfilePage> {
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(
         source: source,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 85,
+        maxWidth: ChangePhotoSheet.avatarMaxWidth,
+        maxHeight: ChangePhotoSheet.avatarMaxHeight,
+        imageQuality: ChangePhotoSheet.avatarImageQuality,
       );
 
       if (pickedFile == null || !mounted) return;

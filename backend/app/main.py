@@ -151,8 +151,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Folder upload avatar
-upload_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "uploads")
+# Folder upload avatar (dapat dikonfigurasi via UPLOAD_DIR di .env)
+upload_dir = str(settings.resolved_upload_dir)
 os.makedirs(upload_dir, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=upload_dir), name="uploads")
 

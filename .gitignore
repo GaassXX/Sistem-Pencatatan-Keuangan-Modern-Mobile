@@ -40,6 +40,7 @@ backend/*.sqlite3
 # Uploads & Media (Foto profil/avatar upload lokal)
 backend/uploads/
 uploads/
+**/uploads/
 
 # IntelliJ / Android Studio / IDE
 *.iml

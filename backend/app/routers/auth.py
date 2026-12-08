@@ -1,7 +1,9 @@
-import os
-import shutil
+import uuid
+from pathlib import Path
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import (
     verify_password, get_password_hash, create_access_token, get_current_user
@@ -135,40 +137,111 @@ def update_profile(
         "data": serialize_user(current_user)
     }
 
+_ALLOWED_AVATAR_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+_UPLOAD_CHUNK_SIZE = 64 * 1024  # 64 KB
+
+
+def _is_valid_image_bytes(header: bytes) -> bool:
+    if header.startswith(b"\xff\xd8\xff"):
+        return True  # JPEG
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True  # PNG
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return True  # WEBP
+    return False
+
+
+def _remove_avatar_file(avatar_url: Optional[str]) -> None:
+    """Hapus file avatar lama dari disk secara aman (tanpa risiko path traversal)."""
+    if not avatar_url or not avatar_url.startswith("/uploads/avatars/"):
+        return
+    try:
+        filename = Path(avatar_url).name
+        avatars_dir = settings.avatar_upload_dir.resolve()
+        target_path = (avatars_dir / filename).resolve()
+        if target_path.parent == avatars_dir and target_path.is_file():
+            target_path.unlink()
+    except OSError:
+        pass
+
+
 @router.post("/me/avatar")
 async def upload_avatar(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    upload_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "uploads", "avatars")
-    os.makedirs(upload_dir, exist_ok=True)
+    try:
+        ext = Path(file.filename or "").suffix.lower()
+        if ext not in _ALLOWED_AVATAR_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Format foto harus JPG, JPEG, PNG, atau WEBP",
+            )
 
-    filename = f"user_{current_user.id}_{file.filename}"
-    file_path = os.path.join(upload_dir, filename)
+        max_bytes = settings.max_avatar_size_bytes
+        buffer = bytearray()
+        while True:
+            chunk = await file.read(_UPLOAD_CHUNK_SIZE)
+            if not chunk:
+                break
+            buffer.extend(chunk)
+            if len(buffer) > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=f"Ukuran foto profil maksimal {settings.MAX_AVATAR_SIZE_MB} MB",
+                )
 
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-    
-    current_user.avatar_url = f"/uploads/avatars/{filename}"
-    db.commit()
+        if not buffer:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Berkas foto kosong",
+            )
 
-    return {
-        "success": True,
-        "message": "Avatar berhasil diperbarui",
-        "data": {"avatar_url": current_user.avatar_url}
-    }
+        if not _is_valid_image_bytes(bytes(buffer[:16])):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Berkas yang diunggah bukan gambar yang valid",
+            )
+
+        avatars_dir = settings.avatar_upload_dir
+        avatars_dir.mkdir(parents=True, exist_ok=True)
+
+        filename = f"user_{current_user.id}_{uuid.uuid4().hex[:12]}{ext}"
+        file_path = avatars_dir / filename
+        file_path.write_bytes(buffer)
+
+        old_avatar_url = current_user.avatar_url
+        new_avatar_url = f"/uploads/avatars/{filename}"
+        current_user.avatar_url = new_avatar_url
+        db.commit()
+
+        if old_avatar_url and old_avatar_url != new_avatar_url:
+            _remove_avatar_file(old_avatar_url)
+
+        return {
+            "success": True,
+            "message": "Avatar berhasil diperbarui",
+            "data": {"avatar_url": current_user.avatar_url},
+        }
+    finally:
+        await file.close()
+
 
 @router.delete("/me/avatar")
 def delete_avatar(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    old_avatar_url = current_user.avatar_url
     current_user.avatar_url = None
     db.commit()
+
+    _remove_avatar_file(old_avatar_url)
+
     return {
         "success": True,
-        "message": "Avatar berhasil dihapus"
+        "message": "Avatar berhasil dihapus",
     }
 
 @router.post("/logout")
