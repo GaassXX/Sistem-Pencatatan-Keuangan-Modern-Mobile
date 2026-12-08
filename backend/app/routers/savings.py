@@ -82,9 +82,15 @@ def get_saving_detail(
         raise HTTPException(status_code=404, detail="Tabungan tidak ditemukan")
 
     deposits = db.query(SavingDeposit).filter(SavingDeposit.saving_id == id).order_by(SavingDeposit.id.desc()).all()
+    wallet_map = {
+        w.id: w.name
+        for w in db.query(Wallet).filter(Wallet.user_id == current_user.id).all()
+    }
     dep_list = [
         {
             "id": d.id,
+            "wallet_id": d.wallet_id,
+            "wallet_name": wallet_map.get(d.wallet_id) if d.wallet_id else None,
             "amount": float(d.amount),
             "date": d.date.isoformat() if d.date else None,
             "note": d.note,
@@ -164,11 +170,17 @@ def get_saving_deposits(
 
     try:
         deposits = db.query(SavingDeposit).filter(SavingDeposit.saving_id == id).order_by(SavingDeposit.id.desc()).all()
+        wallet_map = {
+            w.id: w.name
+            for w in db.query(Wallet).filter(Wallet.user_id == current_user.id).all()
+        }
         return {
             "success": True,
             "data": [
                 {
                     "id": d.id,
+                    "wallet_id": d.wallet_id,
+                    "wallet_name": wallet_map.get(d.wallet_id) if d.wallet_id else None,
                     "amount": float(d.amount or 0.0),
                     "date": d.date.isoformat() if d.date else None,
                     "note": d.note,

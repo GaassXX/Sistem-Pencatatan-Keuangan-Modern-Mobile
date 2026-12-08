@@ -1,8 +1,9 @@
-import 'package:path_provider/path_provider.dart';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // MyHttpOverrides didefinisikan di lib/main.dart dan hanya aktif di kDebugMode.
 // Tidak perlu redefinisi di sini.
@@ -12,7 +13,80 @@ class ApiService {
   // lalu tetap gunakan 127.0.0.1. Untuk emulator ganti ke 10.0.2.2:8000.
   static const String baseUrl = 'http://127.0.0.1:8000/api';
 
+  static const String _tokenKey = 'auth_token';
   static String? token;
+
+  /// Menyimpan token autentikasi ke local storage
+  static Future<void> saveToken(String newToken) async {
+    token = newToken;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_tokenKey, newToken);
+    } catch (_) {}
+  }
+
+  /// Membaca token autentikasi yang tersimpan di local storage
+  static Future<String?> loadToken() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      token = prefs.getString(_tokenKey);
+      return token;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Menghapus token dari memory dan local storage
+  static Future<void> clearToken() async {
+    token = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_tokenKey);
+    } catch (_) {}
+  }
+
+  /// Memeriksa apakah ada sesi login yang valid saat cold start
+  static Future<bool> checkSession() async {
+    final savedToken = await loadToken();
+    if (savedToken == null || savedToken.isEmpty) {
+      return false;
+    }
+
+    try {
+      // Validasi token ke endpoint /auth/me
+      final response = await http.get(
+        Uri.parse('$baseUrl/auth/me'),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $savedToken',
+        },
+      ).timeout(const Duration(seconds: 4));
+
+      final body = jsonDecode(response.body);
+
+      // Jika token valid (status 200)
+      if (response.statusCode == 200 && body['success'] == true) {
+        token = savedToken;
+        return true;
+      }
+
+      // Jika token tidak valid / kedaluwarsa (401 Unauthorized / Unauthenticated)
+      if (response.statusCode == 401 ||
+          (body['message'] != null &&
+              body['message'].toString().toLowerCase().contains('unauthenticated'))) {
+        await clearToken();
+        return false;
+      }
+
+      // Jika status code lain yang bukan 401
+      return true;
+    } catch (_) {
+      // Jika terjadi timeout / server lokal offline / masalah koneksi dev,
+      // kita tetap izinkan user masuk menggunakan token tersimpan agar tidak ter-kick ke login
+      token = savedToken;
+      return true;
+    }
+  }
 
   static Future<Map<String, dynamic>> register({
     required String name,
@@ -68,7 +142,8 @@ class ApiService {
     final body = jsonDecode(response.body);
 
     if (response.statusCode == 200 && body['success'] == true) {
-      token = body['data']['token'];
+      final userToken = body['data']['token'] as String;
+      await saveToken(userToken);
       return body;
     }
 
@@ -140,7 +215,7 @@ class ApiService {
       return avatarUrl;
     }
     final host = baseUrl.replaceAll('/api', '');
-    return '$host/storage/$avatarUrl';
+    return '$host$avatarUrl';
   }
 
   static Future<Map<String, dynamic>> uploadAvatar(File imageFile) async {
@@ -153,7 +228,7 @@ class ApiService {
     request.headers['Authorization'] = 'Bearer $token';
 
     request.files.add(
-      await http.MultipartFile.fromPath('avatar', imageFile.path),
+      await http.MultipartFile.fromPath('file', imageFile.path),
     );
 
     final streamedResponse = await request.send();
@@ -233,6 +308,31 @@ class ApiService {
   // =====================================================
   // TRANSACTIONS CRUD
   // =====================================================
+
+  /// Cek apakah user sudah mencatat transaksi hari ini (untuk notifikasi).
+  static Future<bool> hasTransactionToday() async {
+    final today = DateTime.now();
+    final dateStr =
+        '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    try {
+      final uri = Uri.parse('$baseUrl/transactions').replace(
+        queryParameters: {'date_from': dateStr, 'date_to': dateStr},
+      );
+      final response = await http.get(
+        uri,
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+      final body = jsonDecode(response.body);
+      if (response.statusCode == 200 && body['success'] == true) {
+        final data = body['data'];
+        return data is List && data.isNotEmpty;
+      }
+    } catch (_) {}
+    return false;
+  }
 
   static Future<List<dynamic>> getTransactionsFiltered({
     String? type,
@@ -650,6 +750,7 @@ class ApiService {
     required int savingId,
     required double amount,
     required String date,
+    int? walletId,
     String? note,
   }) async {
     final response = await http.post(
@@ -662,6 +763,7 @@ class ApiService {
       body: jsonEncode({
         'amount': amount,
         'date': date,
+        if (walletId != null) 'wallet_id': walletId,
         'note': note,
       }),
     );
@@ -917,18 +1019,20 @@ class ApiService {
   // =====================================================
 
   static Future<void> logout() async {
-    if (token == null) return;
-
-    final response = await http.post(
-      Uri.parse('$baseUrl/auth/logout'),
-      headers: {
-        'Accept': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
-
-    if (response.statusCode == 200) {
-      token = null;
+    try {
+      if (token != null) {
+        await http.post(
+          Uri.parse('$baseUrl/auth/logout'),
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+        );
+      }
+    } catch (_) {
+      // Tetap lanjutkan pembersihan token lokal meski server offline
+    } finally {
+      await clearToken();
     }
   }
 

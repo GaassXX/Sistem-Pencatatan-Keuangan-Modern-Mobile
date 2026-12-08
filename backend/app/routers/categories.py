@@ -84,9 +84,9 @@ def get_payment_methods():
     return {
         "success": True,
         "data": [
-            {"value": "cash", "label": "Uang Tunai (Cash)"},
-            {"value": "bank", "label": "Transfer Bank"},
-            {"value": "emoney", "label": "E-Wallet / QRIS"},
+            {"value": "cash", "label": "Tunai"},
+            {"value": "bank", "label": "Bank / M-Banking"},
+            {"value": "emoney", "label": "E-Wallet"},
             {"value": "other", "label": "Lainnya"}
         ]
     }

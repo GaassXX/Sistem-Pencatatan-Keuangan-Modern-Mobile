@@ -66,10 +66,10 @@ class DebtPayment {
       case 'emoney':
       case 'e-money':
       case 'ewallet':
-        return 'E-Money';
+        return 'E-Wallet';
       case 'bank':
       case 'transfer bank':
-        return 'Transfer Bank';
+        return 'Bank / M-Banking';
       case 'cash':
       case 'tunai':
       default:

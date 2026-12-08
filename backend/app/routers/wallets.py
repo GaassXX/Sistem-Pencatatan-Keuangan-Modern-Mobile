@@ -53,9 +53,9 @@ def get_wallets(
     total_balance = Decimal("0.0")
 
     type_labels = {
-        "cash": "Uang Tunai (Cash)",
-        "bank": "Transfer Bank",
-        "emoney": "E-Wallet / QRIS",
+        "cash": "Tunai",
+        "bank": "Bank / M-Banking",
+        "emoney": "E-Wallet",
         "other": "Lainnya"
     }
 

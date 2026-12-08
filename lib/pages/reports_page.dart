@@ -1,10 +1,11 @@
 import 'budget_page.dart';
-import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
 import '../services/api_service.dart';
 import '../utils/category_helper.dart';
+import '../widgets/common/offline_banner.dart';
+import '../widgets/reports/cash_flow_comparison_chart.dart';
 import '../widgets/reports/donut_chart.dart';
 import '../widgets/reports/export_report_modal.dart';
 
@@ -25,6 +26,7 @@ class ReportsPage extends StatefulWidget {
 
 class _ReportsPageState extends State<ReportsPage> {
   bool _isLoading = true;
+  bool _isOffline = false;
   String? _errorMessage;
 
   // Data transaksi & grafik dari backend
@@ -55,6 +57,7 @@ class _ReportsPageState extends State<ReportsPage> {
   Future<void> _loadReportData() async {
     setState(() {
       _isLoading = true;
+      _isOffline = false;
       _errorMessage = null;
     });
 
@@ -81,13 +84,22 @@ class _ReportsPageState extends State<ReportsPage> {
         } else {
           _dashboardChart = [];
         }
+        _isOffline = false;
         _isLoading = false;
       });
     } catch (e) {
-      setState(() {
-        _errorMessage = e.toString().replaceFirst('Exception: ', '');
-        _isLoading = false;
-      });
+      if (OfflineBanner.isNetworkError(e)) {
+        setState(() {
+          _isOffline = true;
+          _errorMessage = null;
+          _isLoading = false;
+        });
+      } else {
+        setState(() {
+          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -439,6 +451,11 @@ class _ReportsPageState extends State<ReportsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_isOffline) ...[
+                  OfflineBanner(onRetry: _loadReportData),
+                  const SizedBox(height: 12),
+                ],
+
                 // ── 1. Header: Laporan Keuangan + Tombol Unduh ───────
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -664,7 +681,10 @@ class _ReportsPageState extends State<ReportsPage> {
                 const SizedBox(height: 16),
 
                 // ── 6. Grafik Tren Perbandingan 6 Bulan ──────────────
-                _buildComparisonChart(isDark),
+                InteractiveCashFlowComparisonChart(
+                  monthlyData: _dashboardChart,
+                  isDark: isDark,
+                ),
 
                 const SizedBox(height: 16),
 
@@ -1201,166 +1221,6 @@ class _ReportsPageState extends State<ReportsPage> {
           ),
         ],
       ),
-    );
-  }
-
-  // ── 6-Month Comparison Chart ──────────────────────────────────────
-
-  Widget _buildComparisonChart(bool isDark) {
-    final monthlyData = _dashboardChart;
-
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF06B6D4).withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.bar_chart_rounded, color: Color(0xFF06B6D4), size: 18),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Perbandingan Arus Kas',
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? AppColors.textDarkPrimary : AppColors.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    'Tren pemasukan & pengeluaran historis',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          if (monthlyData.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: Text('Belum ada data grafik perbandingan')),
-            )
-          else ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                _buildLegendItem(const Color(0xFF059669), 'Pemasukan', isDark),
-                const SizedBox(width: 14),
-                _buildLegendItem(const Color(0xFFEF4444), 'Pengeluaran', isDark),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 140,
-              child: _buildBarChart(monthlyData, isDark),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLegendItem(Color color, String text, bool isDark) {
-    return Row(
-      children: [
-        Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-        const SizedBox(width: 5),
-        Text(
-          text,
-          style: TextStyle(
-            fontSize: 11,
-            color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildBarChart(List<dynamic> monthlyData, bool isDark) {
-    double maxVal = 1;
-    for (final item in monthlyData) {
-      final inc = (item['income'] ?? 0).toDouble();
-      final exp = (item['expense'] ?? 0).toDouble();
-      maxVal = max(maxVal, max(inc, exp));
-    }
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: monthlyData.map((item) {
-        final month = item['month'] ?? '';
-        final inc = (item['income'] ?? 0).toDouble();
-        final exp = (item['expense'] ?? 0).toDouble();
-
-        final incHeight = (inc / maxVal) * 100;
-        final expHeight = (exp / maxVal) * 100;
-
-        return Expanded(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Container(
-                    width: 7,
-                    height: max(4.0, incHeight),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF059669),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                  const SizedBox(width: 3),
-                  Container(
-                    width: 7,
-                    height: max(4.0, expHeight),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEF4444),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                month.length > 3 ? month.substring(0, 3) : month,
-                style: TextStyle(
-                  fontSize: 10,
-                  color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
     );
   }
 

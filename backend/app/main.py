@@ -21,11 +21,15 @@ try:
         Base.metadata.create_all(bind=engine)
         # Auto-migration jika tabel sqlite sudah ada sebelumnya
         with engine.connect() as conn:
-            try:
-                conn.execute(text("ALTER TABLE categories ADD COLUMN is_neutral BOOLEAN DEFAULT 0"))
-                conn.commit()
-            except Exception:
-                pass
+            for sqlite_ddl in [
+                "ALTER TABLE categories ADD COLUMN is_neutral BOOLEAN DEFAULT 0",
+                "ALTER TABLE saving_deposits ADD COLUMN wallet_id INT NULL",
+            ]:
+                try:
+                    conn.execute(text(sqlite_ddl))
+                    conn.commit()
+                except Exception:
+                    pass
     else:
         # Untuk MySQL / MariaDB (Docker / Laravel):
         # Jalankan DDL migration terlebih dahulu agar kolom baru ada sebelum tabel diakses
@@ -38,6 +42,7 @@ try:
                 "ALTER TABLE users ADD COLUMN avatar_url VARCHAR(255) NULL",
                 "ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT 1",
                 "ALTER TABLE users ADD COLUMN is_independent BOOLEAN DEFAULT 1",
+                "ALTER TABLE saving_deposits ADD COLUMN wallet_id INT NULL",
                 """CREATE TABLE IF NOT EXISTS saving_deposits (
                     id INT AUTO_INCREMENT PRIMARY KEY,
                     saving_id INT NOT NULL,
@@ -93,6 +98,8 @@ app = FastAPI(
 # ----------------- GLOBAL EXCEPTION HANDLERS (Untuk Flutter) -----------------
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 422:
+        print(f"[422 HTTPException] {request.method} {request.url.path} -> {exc.detail}")
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -111,8 +118,9 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         loc = " -> ".join(loc_parts)
         msg = errors[0].get("msg", "")
         first_msg = f"{loc}: {msg}" if loc else msg
+    print(f"[422 ValidationError] {request.method} {request.url.path} -> {first_msg} | errors={errors}")
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=422,
         content={
             "success": False,
             "message": first_msg,

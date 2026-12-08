@@ -5,6 +5,7 @@ import '../models/wallet.dart';
 import '../services/api_service.dart';
 import '../utils/format_helper.dart';
 import '../utils/input_formatters.dart';
+import '../widgets/common/offline_banner.dart';
 
 String _formatNumber(double value) {
   return value.round().toString().replaceAllMapped(
@@ -23,6 +24,7 @@ class WalletsPage extends StatefulWidget {
 class _WalletsPageState extends State<WalletsPage> with SingleTickerProviderStateMixin {
   late TabController _tabController;
   bool _loading = true;
+  bool _isOffline = false;
   String? _error;
 
   double _totalBalance = 0;
@@ -58,6 +60,7 @@ class _WalletsPageState extends State<WalletsPage> with SingleTickerProviderStat
   Future<void> _loadWallets() async {
     setState(() {
       _loading = true;
+      _isOffline = false;
       _error = null;
     });
 
@@ -85,13 +88,22 @@ class _WalletsPageState extends State<WalletsPage> with SingleTickerProviderStat
             : double.tryParse(res['total_balance']?.toString() ?? '0') ?? 0;
         _activeWallets = active;
         _archivedWallets = archived;
+        _isOffline = false;
         _loading = false;
       });
     } catch (e) {
-      setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
-        _loading = false;
-      });
+      if (OfflineBanner.isNetworkError(e)) {
+        setState(() {
+          _isOffline = true;
+          _error = null;
+          _loading = false;
+        });
+      } else {
+        setState(() {
+          _error = e.toString().replaceFirst('Exception: ', '');
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -1413,15 +1425,22 @@ class _WalletsPageState extends State<WalletsPage> with SingleTickerProviderStat
                     ],
                   ),
                 )
-              : RefreshIndicator(
-                  onRefresh: _loadWallets,
-                  child: TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _buildActiveTab(),
-                      _buildArchivedTab(),
-                    ],
-                  ),
+              : Column(
+                  children: [
+                    if (_isOffline) OfflineBanner(onRetry: _loadWallets),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: _loadWallets,
+                        child: TabBarView(
+                          controller: _tabController,
+                          children: [
+                            _buildActiveTab(),
+                            _buildArchivedTab(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
     );
   }

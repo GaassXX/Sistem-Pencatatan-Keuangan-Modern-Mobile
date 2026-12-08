@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date as dt_date, datetime
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
@@ -67,7 +67,7 @@ class WalletTransferRequest(BaseModel):
     admin_fee: Optional[float] = 0.0
     allow_negative: Optional[bool] = False
     notes: Optional[str] = None
-    date: Optional[date] = None
+    date: Optional[dt_date] = None
 
 class WalletAdjustRequest(BaseModel):
     new_balance: float
@@ -84,7 +84,7 @@ class TransactionCreate(BaseModel):
     category_id: Optional[int] = None
     wallet_id: Optional[int] = None
     source: Optional[str] = "cash"
-    date: Optional[date] = None
+    date: Optional[dt_date] = None
     description: Optional[str] = None
     debt_id: Optional[int] = None
 
@@ -94,7 +94,7 @@ class TransactionUpdate(BaseModel):
     category_id: Optional[int] = None
     wallet_id: Optional[int] = None
     source: Optional[str] = None
-    date: Optional[date] = None
+    date: Optional[dt_date] = None
     description: Optional[str] = None
 
 
@@ -103,7 +103,7 @@ class DebtCreate(BaseModel):
     type: str # debt (utang), receivable (piutang)
     person_name: str
     amount: float
-    due_date: Optional[date] = None
+    due_date: Optional[dt_date] = None
     description: Optional[str] = None
     wallet_id: Optional[int] = None
 
@@ -111,14 +111,14 @@ class DebtUpdate(BaseModel):
     type: Optional[str] = None
     person_name: Optional[str] = None
     amount: Optional[float] = None
-    due_date: Optional[date] = None
+    due_date: Optional[dt_date] = None
     description: Optional[str] = None
     status: Optional[str] = None
 
 class DebtPayRequest(BaseModel):
     amount: float
     wallet_id: Optional[int] = None
-    date: Optional[date] = None
+    date: Optional[dt_date] = None
     note: Optional[str] = None
 
 
@@ -127,21 +127,21 @@ class SavingCreate(BaseModel):
     name: str
     category: Optional[str] = None
     target_amount: float
-    target_date: Optional[date] = None
+    target_date: Optional[dt_date] = None
     description: Optional[str] = None
 
 class SavingUpdate(BaseModel):
     name: Optional[str] = None
     category: Optional[str] = None
     target_amount: Optional[float] = None
-    target_date: Optional[date] = None
+    target_date: Optional[dt_date] = None
     description: Optional[str] = None
     status: Optional[str] = None
 
 class SavingDepositCreate(BaseModel):
     amount: float
     wallet_id: Optional[int] = None
-    date: Optional[date] = None
+    date: Optional[dt_date] = None
     note: Optional[str] = None
 
 

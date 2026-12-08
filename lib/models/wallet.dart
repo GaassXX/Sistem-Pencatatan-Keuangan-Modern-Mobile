@@ -30,7 +30,7 @@ class Wallet {
       id: json['id'] is int ? json['id'] : int.tryParse(json['id'].toString()) ?? 0,
       name: json['name']?.toString() ?? 'Dompet',
       type: json['type']?.toString() ?? 'cash',
-      typeLabel: json['type_label']?.toString() ?? 'Tunai',
+      typeLabel: _normalizeTypeLabel(json['type']?.toString(), json['type_label']?.toString()),
       initialBalance: (json['initial_balance'] is num)
           ? (json['initial_balance'] as num).toDouble()
           : double.tryParse(json['initial_balance']?.toString() ?? '0') ?? 0.0,
@@ -83,5 +83,20 @@ class Wallet {
       default:
         return Icons.payments_rounded;
     }
+  }
+
+  static String _normalizeTypeLabel(String? type, String? rawLabel) {
+    final t = (type ?? '').toLowerCase().trim();
+    if (t == 'bank') return 'Bank / M-Banking';
+    if (t == 'emoney') return 'E-Wallet';
+    if (t == 'cash') return 'Tunai';
+    if (t == 'other') return 'Lainnya';
+
+    final l = (rawLabel ?? '').toLowerCase().trim();
+    if (l.contains('transfer bank') || l.contains('bank')) return 'Bank / M-Banking';
+    if (l.contains('qris') || l.contains('wallet') || l.contains('emoney')) return 'E-Wallet';
+    if (l.contains('tunai') || l.contains('cash')) return 'Tunai';
+
+    return rawLabel?.isNotEmpty == true ? rawLabel! : 'Lainnya';
   }
 }

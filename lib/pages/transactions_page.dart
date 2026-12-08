@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../utils/category_helper.dart';
 import '../utils/date_helper.dart';
+import '../widgets/common/offline_banner.dart';
 import '../widgets/transactions/cash_flow_card.dart';
 import '../widgets/transactions/filter_chip_bar.dart';
 import '../widgets/transactions/transaction_card.dart';
@@ -19,6 +20,7 @@ class TransactionsPage extends StatefulWidget {
 
 class _TransactionsPageState extends State<TransactionsPage> {
   bool loading = true;
+  bool isOffline = false;
   String? error;
 
   List<dynamic> transactions = [];
@@ -26,6 +28,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
   String searchQuery = '';
   String selectedType = 'Semua';
   String selectedCategory = ''; // '' = semua kategori
+  bool showFullMonth = false;
 
   /// Bulan yang sedang dilihat.
   DateTime selectedMonth = DateTime.now();
@@ -46,6 +49,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
   Future<void> loadTransactions() async {
     setState(() {
       loading = true;
+      isOffline = false;
       error = null;
     });
 
@@ -54,14 +58,23 @@ class _TransactionsPageState extends State<TransactionsPage> {
       if (!mounted) return;
       setState(() {
         transactions = data;
+        isOffline = false;
         loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        loading = false;
-        error = e.toString();
-      });
+      if (OfflineBanner.isNetworkError(e)) {
+        setState(() {
+          isOffline = true;
+          error = null;
+          loading = false;
+        });
+      } else {
+        setState(() {
+          loading = false;
+          error = e.toString();
+        });
+      }
     }
   }
 
@@ -75,8 +88,18 @@ class _TransactionsPageState extends State<TransactionsPage> {
     }).toList();
   }
 
-  List<dynamic> get filteredTransactions {
-    var result = List<dynamic>.from(monthTransactions);
+  DateTime get _weekCutoff {
+    final now = DateTime.now();
+    if (selectedMonth.year == now.year && selectedMonth.month == now.month) {
+      return DateTime(now.year, now.month, now.day)
+          .subtract(const Duration(days: 6));
+    }
+    final lastDayOfMonth = DateTime(selectedMonth.year, selectedMonth.month + 1, 0);
+    return lastDayOfMonth.subtract(const Duration(days: 6));
+  }
+
+  List<dynamic> _applyBaseFilters(List<dynamic> sourceList) {
+    var result = List<dynamic>.from(sourceList);
 
     if (selectedDate != null) {
       result = result.where((item) {
@@ -112,6 +135,31 @@ class _TransactionsPageState extends State<TransactionsPage> {
     });
 
     return result;
+  }
+
+  List<dynamic> get filteredTransactions {
+    var result = _applyBaseFilters(monthTransactions);
+
+    // Default: tampilkan 1 minggu (7 hari terakhir) jika tidak sedang filter tanggal / cari
+    if (selectedDate == null && !showFullMonth && searchQuery.trim().isEmpty) {
+      final cutoff = _weekCutoff;
+      result = result.where((item) {
+        final date = parseDate(item['date']);
+        if (date == null) return false;
+        final d = DateTime(date.year, date.month, date.day);
+        return !d.isBefore(cutoff);
+      }).toList();
+    }
+
+    return result;
+  }
+
+  int get hiddenOlderCount {
+    if (selectedDate != null || showFullMonth || searchQuery.trim().isNotEmpty) {
+      return 0;
+    }
+    final totalMatching = _applyBaseFilters(monthTransactions).length;
+    return (totalMatching - filteredTransactions.length).clamp(0, totalMatching);
   }
 
   // ── Cash flow ───────────────────────────────────
@@ -233,6 +281,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                         setState(() {
                           selectedMonth = DateTime(tempYear, tempMonth);
                           selectedDate = null;
+                          showFullMonth = false;
                         });
                         Navigator.pop(context);
                       },
@@ -397,7 +446,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
             ? const Center(child: CircularProgressIndicator())
             : error != null
                 ? TransactionErrorState(message: error!, onRetry: loadTransactions)
-                : _buildBody(),
+                : Column(
+                    children: [
+                      if (isOffline) OfflineBanner(onRetry: loadTransactions),
+                      Expanded(child: _buildBody()),
+                    ],
+                  ),
       ),
     );
   }
@@ -431,7 +485,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
 
           // Filter chips
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             sliver: SliverToBoxAdapter(
               child: FilterChipBar(
                 selectedType: selectedType,
@@ -442,23 +496,133 @@ class _TransactionsPageState extends State<TransactionsPage> {
             ),
           ),
 
+          // Toggle Rentang: 7 Hari vs 1 Bulan
+          if (selectedDate == null && searchQuery.trim().isEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              sliver: SliverToBoxAdapter(
+                child: _buildRangeToggleBar(),
+              ),
+            ),
+
           // Daftar transaksi per grup
           if (items.isEmpty)
-            const SliverFillRemaining(child: TransactionEmptyState())
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const TransactionEmptyState(),
+                  if (hiddenOlderCount > 0) ...[
+                    const SizedBox(height: 12),
+                    _buildShowFullMonthButton(hiddenOlderCount),
+                  ],
+                ],
+              ),
+            )
           else
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (_, i) {
+                    if (i == grouped.length) {
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: _buildShowFullMonthButton(hiddenOlderCount),
+                      );
+                    }
                     final key = grouped.keys.elementAt(i);
                     return _buildTransactionGroup(key, grouped[key]!);
                   },
-                  childCount: grouped.length,
+                  childCount: grouped.length + (hiddenOlderCount > 0 ? 1 : 0),
                 ),
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildRangeToggleBar() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    const activeColor = Color(0xFF4F46E5);
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          showFullMonth ? 'Menampilkan 1 bulan penuh' : 'Menampilkan 7 hari terakhir',
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: muted,
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _rangePill('7 Hari', !showFullMonth, activeColor, () {
+                if (showFullMonth) setState(() => showFullMonth = false);
+              }),
+              _rangePill('1 Bulan', showFullMonth, activeColor, () {
+                if (!showFullMonth) setState(() => showFullMonth = true);
+              }),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _rangePill(String label, bool active, Color activeColor, VoidCallback onTap) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? activeColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: active ? Colors.white : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildShowFullMonthButton(int olderCount) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Center(
+      child: OutlinedButton.icon(
+        onPressed: () => setState(() => showFullMonth = true),
+        icon: const Icon(Icons.expand_more_rounded, size: 18),
+        label: Text(
+          'Lihat Semua Bulan Ini ($olderCount lainnya)',
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+        ),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: isDark ? const Color(0xFF818CF8) : const Color(0xFF4F46E5),
+          side: BorderSide(
+            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
       ),
     );
   }

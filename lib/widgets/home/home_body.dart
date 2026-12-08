@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import '../../pages/add_transaction_page.dart';
 import '../../pages/chat_bot_page.dart';
 import '../../pages/savings_page.dart';
+import '../../pages/transaction_detail_page.dart';
 import '../../pages/wallets_page.dart';
 import '../../utils/category_helper.dart';
 import '../../utils/date_helper.dart';
 import '../../utils/format_helper.dart';
+import '../transactions/transaction_card.dart';
 import 'balance_card.dart';
 import 'budget_card.dart';
 import 'category_spending_card.dart';
@@ -334,86 +336,26 @@ class HomeBody extends StatelessWidget {
           else
             Column(
               children: recentTransactions.take(5).map((item) {
-                final isIncome = item['type'] == 'income';
-                final cat = categoryName(item);
-                final description = item['description']?.toString() ?? '-';
-                final amount = formatRupiahTx(item['amount']);
-                final dateStr = _formatDateShort(item['date'], item['created_at']);
-                final color = categoryColor(cat);
-                final bgIcon = isDark ? const Color(0xFF0F172A) : color.withOpacity(0.10);
-
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                      width: 1.2,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      // ── Icon Kategori ─────────────────────────
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: bgIcon,
-                          borderRadius: BorderRadius.circular(12),
+                final dateStr =
+                    _formatDateShort(item['date'], item['created_at']);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TransactionCard(
+                    item: item,
+                    rightSubLabel: dateStr,
+                    showInputMethodBadge: false,
+                    onTap: () async {
+                      final res = await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              TransactionDetailPage(transaction: item),
                         ),
-                        child: Icon(
-                          categoryIcon(cat),
-                          size: 20,
-                          color: color,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-
-                      // ── Nama & Kategori · Tanggal ──────────────
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              description,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: theme.colorScheme.onSurface,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '$cat · $dateStr',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: theme.colorScheme.onSurface.withOpacity(.50),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(width: 10),
-
-                      // ── Nominal ────────────────────────────────
-                      Text(
-                        isIncome ? '+$amount' : '-$amount',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: isIncome
-                              ? const Color(0xFF10B981)
-                              : const Color(0xFFEF4444),
-                        ),
-                      ),
-                    ],
+                      );
+                      if (res == true) {
+                        await onRefresh();
+                      }
+                    },
                   ),
                 );
               }).toList(),

@@ -5,6 +5,7 @@ import '../models/user.dart';
 import '../models/wallet.dart';
 import '../services/api_service.dart';
 import '../utils/date_helper.dart';
+import '../widgets/common/offline_banner.dart';
 import '../widgets/home/home_body.dart';
 import 'chat_bot_page.dart';
 import 'profile_page.dart';
@@ -23,6 +24,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int selectedIndex = 0;
   bool loading = true;
+  bool isOffline = false;
   String? error;
 
   User? user;
@@ -39,6 +41,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> loadData() async {
     setState(() {
       loading = true;
+      isOffline = false;
       error = null;
     });
 
@@ -76,13 +79,22 @@ class _HomePageState extends State<HomePage> {
         dashboard = _extractDashboard(dashboardResponse);
         recentTransactions = txs.take(5).toList();
         wallets = loadedWallets;
+        isOffline = false;
         loading = false;
       });
     } catch (e) {
-      setState(() {
-        error = e.toString().replaceFirst('Exception: ', '');
-        loading = false;
-      });
+      if (OfflineBanner.isNetworkError(e)) {
+        setState(() {
+          isOffline = true;
+          error = null;
+          loading = false;
+        });
+      } else {
+        setState(() {
+          error = e.toString().replaceFirst('Exception: ', '');
+          loading = false;
+        });
+      }
     }
   }
 
@@ -365,12 +377,19 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
-    return HomeBody(
-      name: user?.name ?? 'Pengguna',
-      dashboard: dashboard,
-      recentTransactions: recentTransactions,
-      onRefresh: loadData,
-      onChangePage: changePage,
+    return Column(
+      children: [
+        if (isOffline) OfflineBanner(onRetry: loadData),
+        Expanded(
+          child: HomeBody(
+            name: user?.name ?? 'Pengguna',
+            dashboard: dashboard,
+            recentTransactions: recentTransactions,
+            onRefresh: loadData,
+            onChangePage: changePage,
+          ),
+        ),
+      ],
     );
   }
 

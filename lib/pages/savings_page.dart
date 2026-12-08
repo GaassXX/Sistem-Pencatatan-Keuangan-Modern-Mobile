@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/wallet.dart';
 import '../services/api_service.dart';
 import '../constants/app_colors.dart';
 import '../utils/category_helper.dart';
@@ -13,6 +14,7 @@ class SavingsPage extends StatefulWidget {
 
 class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStateMixin {
   List<dynamic> _savings = [];
+  List<Wallet> _wallets = [];
   bool _loading = true;
   int _filterIndex = 0;
   late AnimationController _animController;
@@ -36,8 +38,20 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
     setState(() => _loading = true);
     try {
       final data = await ApiService.getSavings();
+      final List<Wallet> loadedWallets = [];
+      try {
+        final walletRes = await ApiService.getWallets();
+        final rawWallets = walletRes['wallets'] as List? ?? [];
+        for (final item in rawWallets) {
+          if (item is Map<String, dynamic>) {
+            loadedWallets.add(Wallet.fromJson(item));
+          }
+        }
+      } catch (_) {}
+
       setState(() {
         _savings = data;
+        _wallets = loadedWallets;
         _loading = false;
       });
       _animController.forward(from: 0);
@@ -63,17 +77,17 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
   int get _activeCount => _savings.where((s) => (s['status'] ?? '') == 'active').length;
   int get _completedCount => _savings.where((s) => (s['status'] ?? '') == 'completed').length;
 
-  String _emojiForSaving(dynamic s) {
+  IconData _iconForSaving(dynamic s) {
     final name = ((s['name'] ?? '') + (s['category'] ?? '')).toLowerCase();
-    if (name.contains('laptop') || name.contains('komputer') || name.contains('pc') || name.contains('gadget') || name.contains('hp') || name.contains('phone')) return '\u{1F4BB}';
-    if (name.contains('liburan') || name.contains('travel') || name.contains('wisata') || name.contains('jalan')) return '\u{2708}\u{FE0F}';
-    if (name.contains('motor') || name.contains('mobil') || name.contains('kendaraan')) return '\u{1F697}';
-    if (name.contains('rumah') || name.contains('properti') || name.contains('tanah')) return '\u{1F3E0}';
-    if (name.contains('nikah') || name.contains('menikah') || name.contains('pernikahan') || name.contains('wedding')) return '\u{1F48D}';
-    if (name.contains('darurat') || name.contains('emergency')) return '\u{1F6A8}';
-    if (name.contains('pendidikan') || name.contains('kuliah') || name.contains('sekolah') || name.contains('kursus')) return '\u{1F4DA}';
-    if (name.contains('investasi') || name.contains('saham') || name.contains('reksa')) return '\u{1F4C8}';
-    return '\u{1F3AF}';
+    if (name.contains('laptop') || name.contains('komputer') || name.contains('pc') || name.contains('gadget') || name.contains('hp') || name.contains('phone')) return Icons.laptop_mac_rounded;
+    if (name.contains('liburan') || name.contains('travel') || name.contains('wisata') || name.contains('jalan')) return Icons.flight_takeoff_rounded;
+    if (name.contains('motor') || name.contains('mobil') || name.contains('kendaraan')) return Icons.directions_car_rounded;
+    if (name.contains('rumah') || name.contains('properti') || name.contains('tanah')) return Icons.home_rounded;
+    if (name.contains('nikah') || name.contains('menikah') || name.contains('pernikahan') || name.contains('wedding')) return Icons.favorite_rounded;
+    if (name.contains('darurat') || name.contains('emergency')) return Icons.health_and_safety_rounded;
+    if (name.contains('pendidikan') || name.contains('kuliah') || name.contains('sekolah') || name.contains('kursus')) return Icons.school_rounded;
+    if (name.contains('investasi') || name.contains('saham') || name.contains('reksa')) return Icons.trending_up_rounded;
+    return Icons.savings_rounded;
   }
 
   String _daysLabel(dynamic s) {
@@ -83,10 +97,10 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
       final date = DateTime.parse(td.toString());
       final now = DateTime.now();
       final diff = date.difference(DateTime(now.year, now.month, now.day)).inDays;
-      if (diff < 0) return '\u26A0\uFE0F Melewati deadline';
-      if (diff == 0) return '\u{1F525} Deadline hari ini!';
-      if (diff == 1) return '\u23F0 Besok deadline';
-      return '\u{1F4C5} $diff hari lagi';
+      if (diff < 0) return 'Melewati deadline';
+      if (diff == 0) return 'Deadline hari ini!';
+      if (diff == 1) return 'Besok deadline';
+      return '$diff hari lagi';
     } catch (_) {
       return '';
     }
@@ -106,14 +120,14 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
     }
 
     final categories = [
-      {'emoji': '\u{1F3AF}', 'label': 'Umum', 'value': 'umum'},
-      {'emoji': '\u{1F4BB}', 'label': 'Gadget', 'value': 'gadget'},
-      {'emoji': '\u{2708}\u{FE0F}', 'label': 'Liburan', 'value': 'liburan'},
-      {'emoji': '\u{1F697}', 'label': 'Kendaraan', 'value': 'kendaraan'},
-      {'emoji': '\u{1F3E0}', 'label': 'Properti', 'value': 'properti'},
-      {'emoji': '\u{1F4DA}', 'label': 'Pendidikan', 'value': 'pendidikan'},
-      {'emoji': '\u{1F48D}', 'label': 'Menikah', 'value': 'menikah'},
-      {'emoji': '\u{1F6A8}', 'label': 'Darurat', 'value': 'darurat'},
+      {'icon': Icons.savings_rounded, 'label': 'Umum', 'value': 'umum'},
+      {'icon': Icons.laptop_mac_rounded, 'label': 'Gadget', 'value': 'gadget'},
+      {'icon': Icons.flight_takeoff_rounded, 'label': 'Liburan', 'value': 'liburan'},
+      {'icon': Icons.directions_car_rounded, 'label': 'Kendaraan', 'value': 'kendaraan'},
+      {'icon': Icons.home_rounded, 'label': 'Properti', 'value': 'properti'},
+      {'icon': Icons.school_rounded, 'label': 'Pendidikan', 'value': 'pendidikan'},
+      {'icon': Icons.favorite_rounded, 'label': 'Menikah', 'value': 'menikah'},
+      {'icon': Icons.health_and_safety_rounded, 'label': 'Darurat', 'value': 'darurat'},
     ];
 
     bool saving = false;
@@ -146,8 +160,14 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                   child: Row(children: [
+                    Icon(
+                      existing == null ? Icons.savings_rounded : Icons.edit_rounded,
+                      size: 20,
+                      color: AppColors.primaryBrand,
+                    ),
+                    const SizedBox(width: 8),
                     Text(
-                      existing == null ? '\u{1F3AF} Target Tabungan Baru' : '\u270F\uFE0F Edit Target',
+                      existing == null ? 'Target Tabungan Baru' : 'Edit Target',
                       style: TextStyle(
                         fontSize: 18, fontWeight: FontWeight.w800,
                         color: isDark ? AppColors.textDarkPrimary : AppColors.textPrimary,
@@ -188,12 +208,23 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                                     color: sel ? AppColors.primaryBrand : (isDark ? AppColors.borderDark : AppColors.borderLight),
                                   ),
                                 ),
-                                child: Text(
-                                  '${c['emoji']} ${c['label']}',
-                                  style: TextStyle(
-                                    fontSize: 12, fontWeight: FontWeight.w600,
-                                    color: sel ? Colors.white : (isDark ? AppColors.textDarkSecondary : AppColors.textSecondary),
-                                  ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      c['icon'] as IconData,
+                                      size: 15,
+                                      color: sel ? Colors.white : (isDark ? AppColors.textDarkSecondary : AppColors.textSecondary),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      c['label'] as String,
+                                      style: TextStyle(
+                                        fontSize: 12, fontWeight: FontWeight.w600,
+                                        color: sel ? Colors.white : (isDark ? AppColors.textDarkSecondary : AppColors.textSecondary),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             );
@@ -337,6 +368,7 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
     final amtCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     final remaining = amountValue(s['remaining_amount']);
+    int? selectedWalletId = _wallets.isNotEmpty ? _wallets.first.id : null;
     bool saving = false;
     final quickAmounts = [50000.0, 100000.0, 250000.0, 500000.0];
 
@@ -375,10 +407,14 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                     child: Row(children: [
                       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('\u{1F4B0} Setor Tabungan', style: TextStyle(
-                          fontSize: 18, fontWeight: FontWeight.w800,
-                          color: isDark ? AppColors.textDarkPrimary : AppColors.textPrimary,
-                        )),
+                        Row(children: [
+                          Icon(Icons.account_balance_wallet_rounded, size: 20, color: AppColors.income),
+                          const SizedBox(width: 8),
+                          Text('Setor Tabungan', style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w800,
+                            color: isDark ? AppColors.textDarkPrimary : AppColors.textPrimary,
+                          )),
+                        ]),
                         Text(s['name'] ?? '', style: TextStyle(
                           fontSize: 13, color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
                         )),
@@ -463,9 +499,16 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                                       borderRadius: BorderRadius.circular(20),
                                       border: Border.all(color: AppColors.income),
                                     ),
-                                    child: Text(
-                                      '\u{1F3AF} Penuhi Target',
-                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.income),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.flag_rounded, size: 14, color: AppColors.income),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          'Penuhi Target',
+                                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.income),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -503,6 +546,79 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                             ),
                           ],
                           const SizedBox(height: 16),
+                          if (_wallets.isNotEmpty) ...[
+                            _inputLabel('Sumber Dana', isDark),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              height: 62,
+                              child: ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: _wallets.length,
+                                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                                itemBuilder: (_, i) {
+                                  final w = _wallets[i];
+                                  final sel = selectedWalletId == w.id;
+                                  return GestureDetector(
+                                    onTap: () => setModal(() => selectedWalletId = w.id),
+                                    child: AnimatedContainer(
+                                      duration: const Duration(milliseconds: 180),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: sel
+                                            ? AppColors.primaryBrand.withOpacity(isDark ? 0.25 : 0.1)
+                                            : (isDark ? AppColors.bgDark : AppColors.bgLight),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: sel
+                                              ? AppColors.primaryBrand
+                                              : (isDark ? AppColors.borderDark : AppColors.borderLight),
+                                          width: sel ? 1.5 : 1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.all(6),
+                                            decoration: BoxDecoration(
+                                              color: w.parsedColor.withOpacity(0.15),
+                                              borderRadius: BorderRadius.circular(8),
+                                            ),
+                                            child: Icon(w.iconData, size: 16, color: w.parsedColor),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            children: [
+                                              Text(
+                                                w.name,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: sel
+                                                      ? AppColors.primaryBrand
+                                                      : (isDark ? AppColors.textDarkPrimary : AppColors.textPrimary),
+                                                ),
+                                              ),
+                                              Text(
+                                                formatRupiahTx(w.currentBalance),
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
                           _inputLabel('Catatan (opsional)', isDark),
                           const SizedBox(height: 8),
                           _textField(noteCtrl, 'tambah catatan...', isDark, maxLines: 2),
@@ -518,13 +634,84 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                                   );
                                   return;
                                 }
+                                final depositAmt = double.parse(raw);
+
+                                // Cek saldo dompet sumber dana (konsisten dengan Catat Transaksi)
+                                if (selectedWalletId != null && _wallets.isNotEmpty) {
+                                  final matched = _wallets.where((w) => w.id == selectedWalletId);
+                                  if (matched.isNotEmpty && depositAmt > matched.first.currentBalance) {
+                                    final w = matched.first;
+                                    final proceed = await showDialog<bool>(
+                                      context: ctx,
+                                      builder: (dCtx) {
+                                        final dark = Theme.of(dCtx).brightness == Brightness.dark;
+                                        return AlertDialog(
+                                          backgroundColor: dark ? AppColors.surfaceDark : Colors.white,
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                          title: Row(children: [
+                                            Container(
+                                              padding: const EdgeInsets.all(8),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.expense.withOpacity(0.12),
+                                                borderRadius: BorderRadius.circular(10),
+                                              ),
+                                              child: const Icon(Icons.warning_amber_rounded, color: AppColors.expense, size: 20),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Text(
+                                                'Saldo Tidak Cukup',
+                                                style: TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: dark ? AppColors.textDarkPrimary : AppColors.textPrimary,
+                                                ),
+                                              ),
+                                            ),
+                                          ]),
+                                          content: Text(
+                                            'Nominal setoran (${formatRupiahTx(depositAmt)}) melebihi '
+                                            'saldo dompet "${w.name}" (${formatRupiahTx(w.currentBalance)}).\n\n'
+                                            'Tetap lanjutkan setor tabungan?',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              height: 1.5,
+                                              color: dark ? AppColors.textDarkSecondary : AppColors.textSecondary,
+                                            ),
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () => Navigator.pop(dCtx, false),
+                                              child: Text(
+                                                'Batal',
+                                                style: TextStyle(color: dark ? AppColors.textDarkSecondary : AppColors.textSecondary),
+                                              ),
+                                            ),
+                                            ElevatedButton(
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: AppColors.expense,
+                                                foregroundColor: Colors.white,
+                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                              ),
+                                              onPressed: () => Navigator.pop(dCtx, true),
+                                              child: const Text('Tetap Setor'),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    );
+                                    if (proceed != true) return;
+                                  }
+                                }
+
                                 setModal(() => saving = true);
                                 try {
                                   final now = DateTime.now();
                                   await ApiService.addSavingDeposit(
                                     savingId: s['id'] as int,
-                                    amount: double.parse(raw),
+                                    amount: depositAmt,
                                     date: '${now.year}-${now.month.toString().padLeft(2,'0')}-${now.day.toString().padLeft(2,'0')}',
+                                    walletId: selectedWalletId,
                                     note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
                                   );
                                   if (!mounted) return;
@@ -532,9 +719,57 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                                   await _loadSavings();
                                 } catch (e) {
                                   setModal(() => saving = false);
-                                  if (!mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Gagal: $e'), backgroundColor: Colors.red),
+                                  if (!ctx.mounted) return;
+                                  final errMsg = e.toString().replaceFirst('Exception: ', '').trim();
+                                  showDialog(
+                                    context: ctx,
+                                    builder: (dCtx) {
+                                      final dark = Theme.of(dCtx).brightness == Brightness.dark;
+                                      return AlertDialog(
+                                        backgroundColor: dark ? AppColors.surfaceDark : Colors.white,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                        title: Row(children: [
+                                          Container(
+                                            padding: const EdgeInsets.all(8),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.expense.withOpacity(0.12),
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            child: const Icon(Icons.error_outline_rounded, color: AppColors.expense, size: 20),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              'Setor Gagal',
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w800,
+                                                color: dark ? AppColors.textDarkPrimary : AppColors.textPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                        ]),
+                                        content: Text(
+                                          errMsg,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            height: 1.5,
+                                            color: dark ? AppColors.textDarkSecondary : AppColors.textSecondary,
+                                          ),
+                                        ),
+                                        actions: [
+                                          ElevatedButton(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppColors.primaryBrand,
+                                              foregroundColor: Colors.white,
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                            ),
+                                            onPressed: () => Navigator.pop(dCtx),
+                                            child: const Text('Mengerti'),
+                                          ),
+                                        ],
+                                      );
+                                    },
                                   );
                                 }
                               },
@@ -605,10 +840,14 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                   child: Row(children: [
                     Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('\u{1F4CB} Riwayat Setoran', style: TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800,
-                        color: isDark ? AppColors.textDarkPrimary : AppColors.textPrimary,
-                      )),
+                      Row(children: [
+                        Icon(Icons.history_rounded, size: 20, color: AppColors.primaryBrand),
+                        const SizedBox(width: 8),
+                        Text('Riwayat Setoran', style: TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.w800,
+                          color: isDark ? AppColors.textDarkPrimary : AppColors.textPrimary,
+                        )),
+                      ]),
                       Text(s['name'] ?? '', style: TextStyle(
                         fontSize: 13, color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
                       )),
@@ -636,7 +875,7 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                               ? Center(child: Padding(
                                   padding: const EdgeInsets.all(40),
                                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                                    const Text('\u{1F4B8}', style: TextStyle(fontSize: 48)),
+                                    Icon(Icons.savings_outlined, size: 48, color: AppColors.primaryBrand.withOpacity(0.5)),
                                     const SizedBox(height: 12),
                                     Text('Belum ada setoran', style: TextStyle(
                                       fontSize: 16, fontWeight: FontWeight.w700,
@@ -674,20 +913,38 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                                             color: AppColors.income.withOpacity(0.1),
                                             borderRadius: BorderRadius.circular(10),
                                           ),
-                                          child: const Center(child: Text('\u{1F4B0}', style: TextStyle(fontSize: 20))),
+                                          child: Center(child: Icon(Icons.account_balance_wallet_rounded, size: 20, color: AppColors.income)),
                                         ),
                                         const SizedBox(width: 12),
-                                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                          Text(formatRupiahTx(d['amount']), style: TextStyle(
-                                            fontWeight: FontWeight.w700, fontSize: 15,
-                                            color: AppColors.income,
-                                          )),
-                                          if (d['note'] != null && d['note'].toString().isNotEmpty)
-                                            Text(d['note'].toString(), style: TextStyle(
-                                              fontSize: 12,
-                                              color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
+                                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                            Text(formatRupiahTx(d['amount']), style: TextStyle(
+                                              fontWeight: FontWeight.w700, fontSize: 15,
+                                              color: AppColors.income,
                                             )),
-                                        ])),
+                                            if (d['wallet_name'] != null && d['wallet_name'].toString().isNotEmpty)
+                                              Padding(
+                                                padding: const EdgeInsets.only(top: 2),
+                                                child: Row(
+                                                  children: [
+                                                    Icon(Icons.account_balance_rounded, size: 11, color: AppColors.primaryBrand),
+                                                    const SizedBox(width: 4),
+                                                    Text(
+                                                      d['wallet_name'].toString(),
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w600,
+                                                        color: AppColors.primaryBrand,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            if (d['note'] != null && d['note'].toString().isNotEmpty)
+                                              Text(d['note'].toString(), style: TextStyle(
+                                                fontSize: 12,
+                                                color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
+                                              )),
+                                          ])),
                                         Text(formattedDate, style: TextStyle(
                                           fontSize: 12,
                                           color: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,
@@ -827,7 +1084,7 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                                     color: Colors.white.withOpacity(0.15),
                                     borderRadius: BorderRadius.circular(14),
                                   ),
-                                  child: const Text('\u{1F3AF}', style: TextStyle(fontSize: 24)),
+                                  child: const Icon(Icons.savings_rounded, size: 24, color: Colors.white),
                                 ),
                                 const SizedBox(width: 12),
                                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -937,7 +1194,7 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Text('\u{1F3AF}', style: TextStyle(fontSize: 64)),
+                              Icon(Icons.savings_outlined, size: 64, color: AppColors.primaryBrand.withOpacity(0.45)),
                               const SizedBox(height: 16),
                               Text(
                                 _savings.isEmpty ? 'Belum ada target tabungan' : 'Tidak ada data',
@@ -982,7 +1239,7 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
                               child: _SavingCard(
                                 s: filtered[i],
                                 isDark: isDark,
-                                emoji: _emojiForSaving(filtered[i]),
+                                icon: _iconForSaving(filtered[i]),
                                 daysLabel: _daysLabel(filtered[i]),
                                 onDeposit: () => _showDepositSheet(filtered[i]),
                                 onHistory: () => _showHistorySheet(filtered[i]),
@@ -1013,7 +1270,7 @@ class _SavingsPageState extends State<SavingsPage> with SingleTickerProviderStat
 class _SavingCard extends StatelessWidget {
   final dynamic s;
   final bool isDark;
-  final String emoji;
+  final IconData icon;
   final String daysLabel;
   final VoidCallback onDeposit;
   final VoidCallback onHistory;
@@ -1022,7 +1279,7 @@ class _SavingCard extends StatelessWidget {
   const _SavingCard({
     required this.s,
     required this.isDark,
-    required this.emoji,
+    required this.icon,
     required this.daysLabel,
     required this.onDeposit,
     required this.onHistory,
@@ -1063,7 +1320,13 @@ class _SavingCard extends StatelessWidget {
                       : AppColors.primaryBrand.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: Center(child: Text(emoji, style: const TextStyle(fontSize: 22))),
+                child: Center(
+                  child: Icon(
+                    icon,
+                    size: 22,
+                    color: isCompleted ? AppColors.income : AppColors.primaryBrand,
+                  ),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1102,7 +1365,7 @@ class _SavingCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  isCompleted ? 'Lunas \u{1F389}' : '${amountValue(s['progress']).toStringAsFixed(0)}%',
+                  isCompleted ? 'Lunas' : '${amountValue(s['progress']).toStringAsFixed(0)}%',
                   style: TextStyle(
                     fontSize: 12, fontWeight: FontWeight.w800,
                     color: isCompleted ? AppColors.income : AppColors.primaryBrand,
@@ -1168,7 +1431,7 @@ class _SavingCard extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: isCompleted ? null : onDeposit,
-                  icon: const Text('\u{1F4B0}', style: TextStyle(fontSize: 14)),
+                  icon: const Icon(Icons.account_balance_wallet_rounded, size: 16),
                   label: const Text('Setor', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.income,
@@ -1182,7 +1445,7 @@ class _SavingCard extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: onHistory,
-                  icon: const Text('\u{1F4CB}', style: TextStyle(fontSize: 14)),
+                  icon: const Icon(Icons.history_rounded, size: 16),
                   label: const Text('Riwayat', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: isDark ? AppColors.textDarkSecondary : AppColors.textSecondary,

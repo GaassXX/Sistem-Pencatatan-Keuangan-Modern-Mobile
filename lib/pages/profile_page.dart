@@ -7,6 +7,7 @@ import '../main.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
 import '../services/currency_service.dart';
+import '../services/notification_service.dart';
 import '../services/permission_service.dart';
 import '../widgets/profile/menu_card.dart';
 import '../widgets/profile/profile_card.dart';
@@ -756,9 +757,11 @@ class _ProfilePageState extends State<ProfilePage> {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
       if (!mounted) return;
-      if (res['data'] != null) {
+      if (res['data'] != null && res['data']['avatar_url'] != null) {
         setState(() {
-          _currentUser = User.fromJson(Map<String, dynamic>.from(res['data']));
+          _currentUser = _currentUser!.copyWith(
+            avatarUrl: res['data']['avatar_url']?.toString(),
+          );
         });
       } else {
         await _fetchFreshProfile();
@@ -788,12 +791,17 @@ class _ProfilePageState extends State<ProfilePage> {
     try {
       final res = await ApiService.deleteAvatar();
       if (!mounted) return;
-      if (res['data'] != null) {
+      if (res['data'] != null && res['data']['avatar_url'] != null) {
         setState(() {
-          _currentUser = User.fromJson(Map<String, dynamic>.from(res['data']));
+          _currentUser = _currentUser!.copyWith(
+            avatarUrl: res['data']['avatar_url']?.toString(),
+          );
         });
       } else {
-        await _fetchFreshProfile();
+        // delete: langsung clear avatar lokal
+        setState(() {
+          _currentUser = _currentUser!.copyWith(clearAvatar: true);
+        });
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1340,12 +1348,14 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _showNotificationSettingsSheet() async {
     bool isGranted = await PermissionService.isNotificationGranted();
+    bool dailyEnabled = await NotificationService.isDailyReminderEnabled();
 
     if (!mounted) return;
 
     showModalBottomSheet(
       context: context,
       backgroundColor: cardColor,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -1359,6 +1369,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Handle bar
                     Center(
                       child: Container(
                         width: 45,
@@ -1370,6 +1381,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                     ),
                     const SizedBox(height: 24),
+
+                    // Header
                     Row(
                       children: [
                         Container(
@@ -1408,6 +1421,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       ],
                     ),
                     const SizedBox(height: 20),
+
+                    // Benefit list
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -1431,32 +1446,106 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                           const SizedBox(height: 10),
                           _buildNotificationBenefitRow(
-                            Icons.check_circle_outline,
-                            'Konfirmasi persetujuan transaksi keluarga (Parent-Child)',
+                            Icons.notifications_active_outlined,
+                            'Pengingat catat transaksi harian jam 12.00',
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
+
+                    // Toggle daily reminder (hanya tampil jika izin aktif)
+                    if (isGranted)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: isDarkMode ? const Color(0xFF1E293B) : Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isDarkMode ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF7417F6).withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.schedule_rounded,
+                                color: Color(0xFF7417F6),
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Pengingat Harian 12.00',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: primaryText,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Notif jika belum catat transaksi saat jam 12 siang',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: secondaryText,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Switch(
+                              value: dailyEnabled,
+                              activeColor: const Color(0xFF7417F6),
+                              onChanged: (val) async {
+                                setSheetState(() => dailyEnabled = val);
+                                await NotificationService.setDailyReminderEnabled(val);
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    if (isGranted) const SizedBox(height: 16),
+
+                    // Tombol aksi
                     SizedBox(
                       width: double.infinity,
                       height: 48,
                       child: ElevatedButton.icon(
                         onPressed: () async {
-                          final granted = await PermissionService.requestNotificationPermission(context);
-                          final currentStatus = await PermissionService.isNotificationGranted();
-                          setSheetState(() {
-                            isGranted = currentStatus;
-                          });
-                          if (!mounted) return;
-                          setState(() {});
-                          if (granted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Izin notifikasi berhasil diaktifkan!'),
-                                backgroundColor: Color(0xFF10B981),
-                              ),
-                            );
+                          if (isGranted) {
+                            // Buka system notification settings
+                            await PermissionService.requestNotificationPermission(context);
+                          } else {
+                            final granted = await PermissionService.requestNotificationPermission(context);
+                            final currentStatus = await PermissionService.isNotificationGranted();
+                            setSheetState(() {
+                              isGranted = currentStatus;
+                            });
+                            if (!mounted) return;
+                            setState(() {});
+                            if (granted) {
+                              // Aktifkan daily reminder otomatis setelah izin diberikan
+                              await NotificationService.activateAfterPermission();
+                              setSheetState(() => dailyEnabled = true);
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Izin notifikasi & pengingat harian berhasil diaktifkan!'),
+                                  backgroundColor: Color(0xFF10B981),
+                                ),
+                              );
+                            }
                           }
                         },
                         icon: Icon(isGranted ? Icons.settings_outlined : Icons.notifications_active, size: 18),

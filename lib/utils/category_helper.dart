@@ -76,12 +76,11 @@ String paymentMethodName(dynamic source) {
     case 'emoney':
     case 'e-wallet':
     case 'ewallet':
-      return 'E-Money';
+      return 'E-Wallet';
     case 'bank':
     case 'transfer bank':
-      return 'Transfer Bank';
     case 'mbanking':
-      return 'M-Banking';
+      return 'Bank / M-Banking';
     case 'other':
     case 'lainnya':
       return 'Lainnya';

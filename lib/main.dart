@@ -2,22 +2,27 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_native_splash/flutter_native_splash.dart';
 
 import 'constants/app_colors.dart';
-import 'pages/login_page.dart';
+import 'pages/splash_page.dart';
 import 'services/currency_service.dart';
+import 'services/notification_service.dart';
 
 final ValueNotifier<ThemeMode> themeNotifier =
     ValueNotifier(ThemeMode.light);
 
 void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
+  FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
+
   // Bypass sertifikat TLS hanya di mode debug (dev lokal ke backend 127.0.0.1)
   // Di release build, TLS validation tetap aktif sepenuhnya.
   if (kDebugMode) {
     HttpOverrides.global = MyHttpOverrides();
   }
   await CurrencyService.init();
+  await NotificationService.init();
 
   runApp(const FinChatApp());
 }
@@ -281,7 +286,7 @@ class FinChatApp extends StatelessWidget {
             ),
           ),
 
-          home: const LoginPage(),
+          home: const SplashPage(),
         );
       },
     );

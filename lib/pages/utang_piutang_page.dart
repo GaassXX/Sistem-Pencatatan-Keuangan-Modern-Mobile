@@ -3,6 +3,7 @@ import '../constants/app_colors.dart';
 import '../models/debt_item.dart';
 import '../services/api_service.dart';
 import '../utils/category_helper.dart';
+import '../widgets/common/offline_banner.dart';
 import '../widgets/utang_piutang/utang_widgets.dart';
 
 class UtangPiutangPage extends StatefulWidget {
@@ -15,6 +16,7 @@ class UtangPiutangPage extends StatefulWidget {
 class _UtangPiutangPageState extends State<UtangPiutangPage> {
   int _selectedTab = 0; // 0 = Utang, 1 = Piutang
   bool _loading = true;
+  bool _isOffline = false;
   String? _error;
 
   List<DebtItem> _debts = [];
@@ -29,6 +31,7 @@ class _UtangPiutangPageState extends State<UtangPiutangPage> {
   Future<void> _loadData() async {
     setState(() {
       _loading = true;
+      _isOffline = false;
       _error = null;
     });
 
@@ -46,15 +49,24 @@ class _UtangPiutangPageState extends State<UtangPiutangPage> {
         setState(() {
           _debts = items;
           _summary = summaryRaw;
+          _isOffline = false;
           _loading = false;
         });
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _error = e.toString().replaceAll('Exception:', '').trim();
-          _loading = false;
-        });
+        if (OfflineBanner.isNetworkError(e)) {
+          setState(() {
+            _isOffline = true;
+            _error = null;
+            _loading = false;
+          });
+        } else {
+          setState(() {
+            _error = e.toString().replaceAll('Exception:', '').trim();
+            _loading = false;
+          });
+        }
       }
     }
   }
@@ -145,6 +157,10 @@ class _UtangPiutangPageState extends State<UtangPiutangPage> {
     // Filter daftar berdasarkan tab
     final currentType = _selectedTab == 0 ? 'debt' : 'receivable';
     final filteredList = _debts.where((d) => d.type == currentType).toList();
+
+    // Pisahkan aktif (belum lunas) & sudah lunas
+    final activeList = filteredList.where((d) => !d.isPaid).toList();
+    final paidList = filteredList.where((d) => d.isPaid).toList();
 
     // Hitung jumlah untuk badge tab
     final utangCount = _debts.where((d) => d.type == 'debt').length;
@@ -242,6 +258,11 @@ class _UtangPiutangPageState extends State<UtangPiutangPage> {
 
               const SizedBox(height: 16),
 
+              if (_isOffline) ...[
+                OfflineBanner(onRetry: _loadData),
+                const SizedBox(height: 12),
+              ],
+
               // ── Body Konten: Loading / Error / Empty / List ────────
               if (_loading)
                 const Padding(
@@ -279,6 +300,7 @@ class _UtangPiutangPageState extends State<UtangPiutangPage> {
                   ),
                 )
               else if (filteredList.isEmpty)
+                // Benar-benar kosong (tidak ada sama sekali)
                 Container(
                   padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
                   margin: const EdgeInsets.only(bottom: 14),
@@ -339,15 +361,53 @@ class _UtangPiutangPageState extends State<UtangPiutangPage> {
                     ],
                   ),
                 )
-              else
-                // Daftar Card Utang/Piutang
-                ...filteredList.map((item) {
+              else ...[
+                // ── List Card Aktif (Belum Lunas) ────────────────────
+                ...activeList.map((item) {
                   return DebtCardWidget(
                     item: item,
                     onHistory: () => _showHistoryModal(item),
                     onPay: () => _openPayModal(item),
                   );
                 }),
+
+                // ── Jika semua sudah lunas & tidak ada aktif, tampilkan banner ──
+                if (activeList.isEmpty && paidList.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF0F291E) : const Color(0xFFD1FAE5),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle_rounded, color: Color(0xFF059669), size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _selectedTab == 0
+                                ? 'Semua utang sudah lunas! '
+                                : 'Semua piutang sudah selesai! ',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF059669),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // ── Accordion Lunas (selalu tampil jika ada item lunas) ──
+                if (paidList.isNotEmpty)
+                  PaidDebtAccordion(
+                    paidItems: paidList,
+                    onHistory: _showHistoryModal,
+                    label: _selectedTab == 0 ? 'utang' : 'piutang',
+                  ),
+              ],
 
               // ── Ringkasan Kewajiban Card di Bawah ──────────────────
               RingkasanKewajibanCard(

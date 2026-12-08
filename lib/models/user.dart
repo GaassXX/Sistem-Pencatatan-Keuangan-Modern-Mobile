@@ -15,6 +15,25 @@ class User {
     this.avatarUrl,
   });
 
+  User copyWith({
+    int? id,
+    String? name,
+    String? email,
+    String? phone,
+    String? role,
+    String? avatarUrl,
+    bool clearAvatar = false,
+  }) {
+    return User(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      email: email ?? this.email,
+      phone: phone ?? this.phone,
+      role: role ?? this.role,
+      avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
+    );
+  }
+
   factory User.fromJson(Map<String, dynamic> json) {
     String? role;
 
