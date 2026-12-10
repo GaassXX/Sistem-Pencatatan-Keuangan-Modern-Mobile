@@ -7,7 +7,8 @@
 ## ✨ Fitur Utama Aplikasi
 
 1. **Autentikasi, Profil & Keamanan Sesi**
-   - Registrasi, login, logout (dengan pencabutan JWT), edit profil, unggah/hapus foto profil (avatar), serta penyimpanan token terenkripsi (`flutter_secure_storage`).
+   - Registrasi manual dengan **Verifikasi Email OTP 6 Digit** (`VerifyEmailPage`) via Gmail SMTP, **Login & Register dengan Google (Google Sign-In)**, serta **Lupa Password / Reset Password 2 Langkah** berbasis OTP (`ForgotPasswordPage`).
+   - Login, logout (dengan pencabutan JWT + `GoogleSignIn().signOut()`), edit profil, unggah/hapus foto profil (avatar), serta penyimpanan token terenkripsi (`flutter_secure_storage`).
 2. **Dasbor Finansial Interaktif**
    - Ringkasan total saldo seluruh dompet aktif, arus kas bulanan (pemasukan vs pengeluaran), rincian kategori belanja, dan grafik statistik.
 3. **Multi-Dompet (`Wallets`)**
@@ -113,6 +114,7 @@ flowchart LR
 | Kategori | Paket / Teknologi | Kegunaan |
 | :--- | :--- | :--- |
 | **HTTP & API** | `http`, `ApiService` Facade -> `lib/services/api/` | Komunikasi REST API JSON & Multipart upload |
+| **Autentikasi Sosial** | `google_sign_in` | Login & Register 1-tap dengan akun Google (OAuth 2.0 ID Token) |
 | **Kamera & Galeri** | `image_picker`, `permission_handler` | Pengambilan foto struk, screenshot m-banking, & foto profil |
 | **Keamanan Lokal** | `flutter_secure_storage`, `shared_preferences` | Penyimpanan token JWT terenkripsi (Keystore/Keychain) & preferensi |
 | **Ekspor Laporan** | `pdf`, `syncfusion_flutter_xlsio`, `path_provider`, `open_filex` | Pembuatan & pembukaan laporan keuangan format PDF dan Excel `.xlsx` |
@@ -125,7 +127,8 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Web Framework** | `fastapi`, `uvicorn[standard]`, `pydantic`, `pydantic-settings` | REST API async, validasi request/response, & Swagger UI (`/docs`) |
 | **Database & ORM** | `sqlalchemy`, `pymysql` | Pemetaan tabel SQLite (default lokal) maupun MySQL/MariaDB |
-| **Keamanan & Auth** | `python-jose[cryptography]`, `passlib[bcrypt]`, `bcrypt`, `cryptography` | Hashing password bcrypt, JWT HS256, & validasi token |
+| **Keamanan & Auth** | `python-jose[cryptography]`, `passlib[bcrypt]`, `bcrypt`, `cryptography`, `google-auth`, `requests` | Hashing password bcrypt, JWT HS256, verifikasi Google ID Token, & validasi sesi |
+| **Email OTP** | `smtplib` + `email.mime` (Python stdlib) | Pengiriman email HTML OTP 6 digit (verifikasi akun & reset password) via SMTP TLS |
 | **OCR & Gambar** | `rapidocr-onnxruntime`, `Pillow`, `numpy`, `python-multipart` | Scan struk & screenshot m-banking lokal berbasis ONNX CPU di memori |
 | **Pengujian** | `pytest`, `httpx` | Automated unit & integration testing seluruh modul backend |
 
@@ -134,10 +137,12 @@ flowchart LR
 ## 🔒 Keamanan & Optimasi Performa (Android < 10)
 
 ### Keamanan
-- **JWT + Token Revocation:** Token JWT diverifikasi pada setiap endpoint privat dan dimasukkan ke blacklist in-memory saat user melakukan logout.
-- **Rate Limiting:** `InMemoryRateLimiter` (sliding window **maks. 5 percobaan / 15 menit**) pada endpoint login dan registrasi untuk mencegah brute-force.
-- **Anti-IDOR & Concurrency Locking:** Seluruh akses transaksi, dompet, utang, dan tabungan divalidasi kepemilikan `user_id`, serta menggunakan `with_for_update()` untuk menjaga konsistensi saldo saat transfer/arsip/penyesuaian saldo.
-- **Validasi Upload Ketat:** Validasi ekstensi, batas ukuran file (avatar maks 2 MB, struk maks 5 MB), dan pemeriksaan *magic bytes* header gambar.
+- **JWT + Token Revocation & Status Akun:** Token JWT diverifikasi pada setiap endpoint privat, menolak akun nonaktif (`is_active == False`), dan dicabut ke blacklist in-memory saat user logout (disertai `GoogleSignIn().signOut()` di Flutter).
+- **Verifikasi Email OTP & Anti Brute-Force:** Pendaftaran email manual memerlukan verifikasi OTP 6 digit (masa berlaku 10 menit, cooldown kirim ulang 60 detik / HTTP `429`), dengan batas **maksimal 5x percobaan salah per kode OTP** sebelum OTP otomatis hangus, serta verifikasi `email_verified == True` untuk Google Sign-In.
+- **Rate Limiting:** `InMemoryRateLimiter` pada endpoint login, registrasi, dan verifikasi OTP untuk mencegah brute-force.
+- **Anti-IDOR & Concurrency Locking:** Seluruh akses transaksi, dompet, kategori kustom, utang, tabungan, dan anggaran divalidasi kepemilikan `user_id` (kategori bawaan sistem dilindungi dari ubah/hapus & otomatis *self-healing*), serta menggunakan `with_for_update()` untuk menjaga konsistensi saldo saat transfer/arsip/penyesuaian saldo.
+- **Validasi Input Finansial & Upload Ketat:** Nominal transaksi, transfer, biaya admin, cicilan, tabungan, dan anggaran divalidasi anti nilai negatif/nol/`NaN`/overflow (`Numeric(15, 2)`), ekspor CSV dilindungi dari *CSV Formula Injection*, serta upload avatar (maks 2 MB) dan struk OCR (maks 5 MB) memeriksa ekstensi, *magic bytes*, dan anti *path traversal*.
+- **Build Release Aman (R8/ProGuard):** Aturan `-keep` / `-dontwarn` untuk `google_sign_in`, Google Play Services Auth, dan seluruh plugin Flutter sudah dikonfigurasi di [android/app/proguard-rules.pro](android/app/proguard-rules.pro).
 
 ### Optimasi Performa & Kompatibilitas Android < 10
 - **Ukuran APK Ramping:** Zero paket ML/OCR on-device di Flutter; seluruh beban OCR berada di backend.
@@ -153,7 +158,8 @@ test_app_rizqi/
 ├── lib/
 │   ├── constants/                # Palet warna Light & Dark Mode (app_colors.dart)
 │   ├── models/                   # Model data (User, Wallet, DebtItem, ChatMessage)
-│   ├── pages/                    # 15 halaman utama (Home, Transactions, Wallets, ChatBot, Reports, dll.)
+│   ├── pages/                    # 17 halaman utama (Login, Register, VerifyEmail, ForgotPassword, Home,
+│   │                             #   Transactions, Wallets, ChatBot, Reports, Savings, Debts, Budgets, dll.)
 │   ├── services/
 │   │   ├── api/                  # 10 layanan domain API modular + api_client.dart (pusat baseUrl & token)
 │   │   ├── api_service.dart      # Backward-compatible Facade untuk seluruh layanan API
@@ -169,12 +175,13 @@ test_app_rizqi/
 ├── android/                      # Konfigurasi native Android (AndroidManifest, network security)
 ├── backend/
 │   ├── app/
-│   │   ├── core/                 # config.py (.env), database.py, security.py (JWT/bcrypt), rate_limit.py
-│   │   ├── models/               # SQLAlchemy ORM models (models.py)
+│   │   ├── core/                 # config.py (.env), database.py, security.py (JWT/bcrypt),
+│   │   │                         #   rate_limit.py, validators.py (validasi nominal finansial)
+│   │   ├── models/               # SQLAlchemy ORM models (models.py — User, EmailOTP, Wallet, dll.)
 │   │   ├── schemas/              # Skema validasi Pydantic (schemas.py)
 │   │   ├── routers/              # Endpoint API (auth, dashboard, wallets, transactions, categories,
 │   │   │                         #   budgets, savings, debts, reports, chatbot)
-│   │   ├── services/             # receipt_ocr_service.py (RapidOCR in-memory & parser struk/m-banking)
+│   │   ├── services/             # email_service.py (SMTP OTP HTML) & receipt_ocr_service.py (RapidOCR RAM)
 │   │   └── main.py               # Entrypoint FastAPI, lifespan preload OCR, & global error handlers
 │   ├── tests/                    # Automated tests (test_finchat.py, test_receipt_ocr.py)
 │   ├── requirements.txt          # Daftar dependensi Python (termasuk rapidocr-onnxruntime)
@@ -188,12 +195,12 @@ test_app_rizqi/
 
 ## 🌐 Ringkasan Endpoint REST API
 
-Seluruh endpoint selain `/api/auth/register`, `/api/auth/login`, `/`, dan `/api/health` memerlukan header `Authorization: Bearer <token>`. Dokumentasi lengkap interaktif tersedia di **`http://localhost:8000/docs`**.
+Seluruh endpoint selain autentikasi publik (`/api/auth/register`, `/api/auth/login`, `/api/auth/google`, `/api/auth/verify-email`, `/api/auth/resend-otp`, `/api/auth/forgot-password`, `/api/auth/reset-password`), `/`, dan `/api/health` memerlukan header `Authorization: Bearer <token>`. Dokumentasi lengkap interaktif tersedia di **`http://localhost:8000/docs`**.
 
 | Modul | Endpoint Utama | Deskripsi |
 | :--- | :--- | :--- |
 | **Sistem** | `GET /`, `GET /api/health` | Status server & health check |
-| **Auth & Profil** | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET / PUT /api/auth/me`, `POST / DELETE /api/auth/me/avatar` | Autentikasi JWT, manajemen profil, & foto avatar |
+| **Auth & Profil** | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`, `POST /api/auth/verify-email`, `POST /api/auth/resend-otp`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `POST /api/auth/logout`, `GET / PUT /api/auth/me`, `POST / DELETE /api/auth/me/avatar` | Autentikasi email+OTP, Google Sign-In, reset password OTP, JWT, profil, & foto avatar |
 | **Dasbor** | `GET /api/dashboard/stats`, `GET /api/dashboard/chart` | Ringkasan saldo, arus kas, & data grafik |
 | **Dompet** | `GET / POST /api/wallets`, `GET / PUT /api/wallets/{id}`, `POST /api/wallets/transfer`, `POST /api/wallets/{id}/adjust`, `POST /api/wallets/{id}/archive`, `GET /api/wallets/{id}/transactions` | CRUD dompet, transfer, koreksi saldo, arsip, & mutasi |
 | **Transaksi** | `GET / POST /api/transactions`, `GET / PUT / DELETE /api/transactions/{id}` | CRUD pemasukan & pengeluaran dengan filter |
@@ -234,6 +241,11 @@ python run.py
 
 > Server aktif di `http://0.0.0.0:8000` (Swagger UI: **`http://localhost:8000/docs`**).
 > Saat boot selesai, console akan menampilkan log `[OCR] Model RapidOCR (use_cls=False) siap di RAM dalam ... ms` yang menandakan engine scan struk sudah siap tanpa cold start.
+
+#### Konfigurasi Opsional di `backend/.env` (Google Sign-In & Email OTP)
+- **Google Sign-In:** Isi `GOOGLE_CLIENT_ID` dengan **Web Client ID** dari Google Cloud Console (format `*.apps.googleusercontent.com`, **bukan** Client Secret `GOCSPX-...`).
+- **Email OTP via Gmail SMTP:** Isi `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=<email-gmail>`, dan `SMTP_PASSWORD=<gmail-app-password-16-karakter>`. Jika `SMTP_USER`/`SMTP_PASSWORD` dikosongkan (atau `DEBUG=true`), kode OTP akan dicetak aman ke console backend agar pengujian lokal tetap berjalan lancar.
+- **Jangan pernah commit `backend/.env` ke Git** — berkas ini sudah otomatis diblokir oleh `.gitignore`. Gunakan [backend/.env.example](backend/.env.example) sebagai template.
 
 ---
 
@@ -295,15 +307,16 @@ class ApiClient {
 cd backend
 ./venv/bin/pytest tests/ -v
 ```
-Mencakup pengujian registrasi, autentikasi JWT, validasi kategori/dompet, transfer & arsip dompet, utang-piutang, tabungan (`test_finchat.py`), serta unit & integration test OCR struk kasir, screenshot M-Banking, struk Token Listrik PLN, dan validasi upload (`test_receipt_ocr.py`).
+Mencakup **21 automated tests**: registrasi & verifikasi OTP, autentikasi JWT, proteksi brute-force OTP (maks 5x salah), proteksi IDOR & validasi nominal finansial, *self-healing* kategori default, transaksi, transfer & arsip dompet, utang-piutang, tabungan (`test_finchat.py`), serta unit & integration test OCR struk kasir, screenshot M-Banking, struk Token Listrik PLN, dan validasi upload (`test_receipt_ocr.py`).
 
 ### Analisis Statis & Build APK Flutter
 ```bash
 # Pastikan 0 issues pada kode Dart/Flutter
 flutter analyze
 
-# Build APK rilis (ramping, siap pasang di Android)
-flutter build apk --release
+# Build APK rilis ramping per arsitektur (R8/ProGuard aktif)
+flutter build apk --release --split-per-abi \
+  --dart-define=GOOGLE_WEB_CLIENT_ID=<WEB_CLIENT_ID_ANDA>.apps.googleusercontent.com
 ```
 
 ---
