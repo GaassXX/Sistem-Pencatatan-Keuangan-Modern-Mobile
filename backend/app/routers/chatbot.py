@@ -2,10 +2,13 @@ import re
 from datetime import date
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.core.validators import validate_positive_amount
 from app.models.models import Income, Expense, Category, Wallet, User
+from app.routers.categories import DEFAULT_CATEGORY_NAMES
 from app.schemas.schemas import ChatBotRequest
 from app.services.receipt_ocr_service import (
     MAX_RECEIPT_SIZE_BYTES,
@@ -101,6 +104,7 @@ def parse_and_save_chatbot_message(
             status_code=422, 
             detail="Tidak dapat mengenali nominal uang pada pesan Anda. Contoh: 'Beli nasi goreng 25000' atau 'Bensin 30rb'"
         )
+    validate_positive_amount(amount, "Nominal transaksi")
 
     t_type = detect_transaction_type(msg)
     category = guess_category(msg, t_type, db)
@@ -208,6 +212,11 @@ async def _handle_scan_receipt(
             Category.is_active == True,
             Category.is_neutral == False,
             Category.type == "expense",
+            or_(
+                Category.name.in_(DEFAULT_CATEGORY_NAMES),
+                Category.created_by.is_(None),
+                Category.created_by == current_user.id,
+            ),
         )
         .order_by(Category.id.asc())
         .all()

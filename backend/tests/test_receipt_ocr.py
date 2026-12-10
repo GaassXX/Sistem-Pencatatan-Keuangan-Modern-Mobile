@@ -1,12 +1,12 @@
 import time
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.database import Base, SessionLocal, engine
 from app.main import app
-from app.models.models import Expense, Income, User
+from app.models.models import EmailOTP, Expense, Income, User
 from app.services.receipt_ocr_service import (
     MAX_RECEIPT_SIZE_BYTES,
     ReceiptUnreadableError,
@@ -168,18 +168,42 @@ def auth_headers():
     Base.metadata.create_all(bind=engine)
     email = f"ocr_test_{time.time_ns()}@example.com"
     password = "Password123!"
-    reg = client.post(
-        "/api/auth/register",
-        json={
-            "name": "OCR Tester",
-            "email": email,
-            "password": password,
-            "password_confirmation": password,
-            "account_type": "independent",
-        },
-    )
+    with patch("app.routers.auth.send_otp_email", new_callable=AsyncMock, return_value=True):
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "name": "OCR Tester",
+                "email": email,
+                "password": password,
+                "password_confirmation": password,
+                "account_type": "independent",
+            },
+        )
     assert reg.status_code == 201
-    token = reg.json()["data"]["token"]
+
+    db = SessionLocal()
+    try:
+        otp = (
+            db.query(EmailOTP)
+            .filter(
+                EmailOTP.email == email.lower(),
+                EmailOTP.purpose == "register_verify",
+                EmailOTP.is_used == False,
+            )
+            .order_by(EmailOTP.id.desc())
+            .first()
+        )
+        assert otp is not None
+        code = otp.code
+    finally:
+        db.close()
+
+    ver = client.post(
+        "/api/auth/verify-email",
+        json={"email": email, "code": code},
+    )
+    assert ver.status_code == 200
+    token = ver.json()["data"]["token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     # Buat dompet Tunai dan BCA

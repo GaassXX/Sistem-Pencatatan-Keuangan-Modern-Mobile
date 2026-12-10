@@ -4,7 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.core.validators import validate_positive_amount
 from app.models.models import Income, Expense, Category, Wallet, Debt, User
+from app.routers.categories import can_user_access_category
 from app.schemas.schemas import TransactionCreate, TransactionUpdate
 
 router = APIRouter(prefix="/api/transactions", tags=["Transactions"])
@@ -18,11 +20,14 @@ def to_utc_iso(dt):
     return s
 
 def parse_tx_id(raw_id: str):
-    if raw_id.startswith("inc-"):
-        return "income", int(raw_id.replace("inc-", ""))
-    elif raw_id.startswith("exp-"):
-        return "expense", int(raw_id.replace("exp-", ""))
-    return None, int(raw_id)
+    try:
+        if raw_id.startswith("inc-"):
+            return "income", int(raw_id.replace("inc-", "", 1))
+        elif raw_id.startswith("exp-"):
+            return "expense", int(raw_id.replace("exp-", "", 1))
+        return None, int(raw_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
 
 @router.get("")
 def get_transactions(
@@ -118,8 +123,7 @@ def create_transaction(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if req.amount <= 0:
-        raise HTTPException(status_code=422, detail="Jumlah transaksi harus lebih dari 0")
+    validate_positive_amount(req.amount, "Jumlah transaksi")
     
     # Validasi kepemilikan wallet (Cegah IDOR & tolak dompet arsip)
     wallet = None
@@ -143,8 +147,8 @@ def create_transaction(
 
     # Validasi kategori & kecocokan tipe transaksi (Pemasukan vs Pengeluaran)
     if req.category_id:
-        category = db.query(Category).filter(Category.id == req.category_id).first()
-        if not category:
+        category = db.query(Category).filter(Category.id == req.category_id, Category.is_active == True).first()
+        if not category or not can_user_access_category(category, current_user.id):
             raise HTTPException(status_code=404, detail="Kategori tidak ditemukan")
         if category.type != req.type:
             raise HTTPException(
@@ -286,8 +290,8 @@ def update_transaction(
         item.wallet_id = req.wallet_id
 
     if req.category_id is not None:
-        category = db.query(Category).filter(Category.id == req.category_id).first()
-        if not category:
+        category = db.query(Category).filter(Category.id == req.category_id, Category.is_active == True).first()
+        if not category or not can_user_access_category(category, current_user.id):
             raise HTTPException(status_code=404, detail="Kategori tidak ditemukan")
         tx_type = "income" if t_type == "income" else "expense"
         if category.type != tx_type:
@@ -298,8 +302,7 @@ def update_transaction(
         item.category_id = req.category_id
 
     if req.amount is not None:
-        if req.amount <= 0:
-            raise HTTPException(status_code=422, detail="Jumlah transaksi harus lebih dari 0")
+        validate_positive_amount(req.amount, "Jumlah transaksi")
         item.amount = req.amount
     if req.description is not None:
         item.description = req.description

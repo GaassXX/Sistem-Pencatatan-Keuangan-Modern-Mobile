@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.core.validators import validate_positive_amount
 from app.models.models import Saving, SavingDeposit, Wallet, User
 from app.schemas.schemas import SavingCreate, SavingUpdate, SavingDepositCreate
 
@@ -48,8 +49,7 @@ def create_saving(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if req.target_amount <= 0:
-        raise HTTPException(status_code=422, detail="Target tabungan harus lebih dari 0")
+    validate_positive_amount(req.target_amount, "Target tabungan")
 
     saving = Saving(
         user_id=current_user.id,
@@ -81,7 +81,10 @@ def get_saving_detail(
     if not saving:
         raise HTTPException(status_code=404, detail="Tabungan tidak ditemukan")
 
-    deposits = db.query(SavingDeposit).filter(SavingDeposit.saving_id == id).order_by(SavingDeposit.id.desc()).all()
+    deposits = db.query(SavingDeposit).filter(
+        SavingDeposit.saving_id == id,
+        SavingDeposit.user_id == current_user.id,
+    ).order_by(SavingDeposit.id.desc()).all()
     wallet_map = {
         w.id: w.name
         for w in db.query(Wallet).filter(Wallet.user_id == current_user.id).all()
@@ -123,6 +126,7 @@ def update_saving(
     if req.category is not None:
         saving.category = req.category
     if req.target_amount is not None:
+        validate_positive_amount(req.target_amount, "Target tabungan")
         saving.target_amount = req.target_amount
     if req.target_date is not None:
         saving.target_date = req.target_date
@@ -169,7 +173,10 @@ def get_saving_deposits(
         raise HTTPException(status_code=404, detail="Tabungan tidak ditemukan")
 
     try:
-        deposits = db.query(SavingDeposit).filter(SavingDeposit.saving_id == id).order_by(SavingDeposit.id.desc()).all()
+        deposits = db.query(SavingDeposit).filter(
+            SavingDeposit.saving_id == id,
+            SavingDeposit.user_id == current_user.id,
+        ).order_by(SavingDeposit.id.desc()).all()
         wallet_map = {
             w.id: w.name
             for w in db.query(Wallet).filter(Wallet.user_id == current_user.id).all()
@@ -210,8 +217,7 @@ def add_saving_deposit(
         raise HTTPException(status_code=404, detail="Tabungan tidak ditemukan")
     if saving.status == "completed":
         raise HTTPException(status_code=422, detail="Target tabungan ini sudah tercapai (completed)")
-    if req.amount <= 0:
-        raise HTTPException(status_code=422, detail="Jumlah setoran harus lebih dari 0")
+    validate_positive_amount(req.amount, "Jumlah setoran")
 
     target_amount = float(saving.target_amount or 0.0)
     current_amount = float(saving.current_amount or 0.0)

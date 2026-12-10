@@ -6,6 +6,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.core.validators import (
+    validate_finite_balance,
+    validate_non_negative_amount,
+    validate_positive_amount,
+)
 from app.models.models import Wallet, WalletTransfer, Income, Expense, Category, User
 from app.schemas.schemas import (
     WalletCreate, WalletUpdate, WalletTransferRequest, WalletAdjustRequest, WalletArchiveRequest
@@ -91,11 +96,12 @@ def create_wallet(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    initial_bal = validate_finite_balance(req.initial_balance or 0.0, "Saldo awal dompet")
     wallet = Wallet(
         user_id=current_user.id,
         name=req.name,
         type=req.type,
-        initial_balance=req.initial_balance or 0.0,
+        initial_balance=initial_bal,
         color=req.color or "#10B981",
         icon=req.icon or "cash",
         is_archived=False
@@ -161,7 +167,7 @@ def update_wallet(
     if req.type is not None:
         wallet.type = req.type
     if req.initial_balance is not None:
-        wallet.initial_balance = req.initial_balance
+        wallet.initial_balance = validate_finite_balance(req.initial_balance, "Saldo awal dompet")
     if req.color is not None:
         wallet.color = req.color
     if req.icon is not None:
@@ -235,8 +241,8 @@ def transfer_wallet(
 ):
     if req.from_wallet_id == req.to_wallet_id:
         raise HTTPException(status_code=422, detail="Dompet asal dan tujuan tidak boleh sama")
-    if req.amount <= 0:
-        raise HTTPException(status_code=422, detail="Jumlah transfer harus lebih dari 0")
+    validate_positive_amount(req.amount, "Jumlah transfer")
+    validate_non_negative_amount(req.admin_fee or 0.0, "Biaya admin")
 
     # Kunci kedua dompet dengan urutan id terurut untuk mencegah deadlock (with_for_update)
     ordered_ids = sorted([req.from_wallet_id, req.to_wallet_id])
@@ -330,6 +336,7 @@ def adjust_wallet(
     if not wallet:
         raise HTTPException(status_code=404, detail="Dompet tidak ditemukan atau bukan milik Anda")
     
+    validate_finite_balance(req.new_balance, "Saldo baru")
     current_bal = calculate_wallet_balance(db, wallet)
     target_bal = Decimal(str(req.new_balance))
     diff = target_bal - current_bal
@@ -419,7 +426,7 @@ def get_wallet_transactions(
             "status": e.status
         })
     for to in transfers_out:
-        to_wallet = db.query(Wallet).filter(Wallet.id == to.to_wallet_id).first()
+        to_wallet = db.query(Wallet).filter(Wallet.id == to.to_wallet_id, Wallet.user_id == current_user.id).first()
         to_name = to_wallet.name if to_wallet else "Dompet Lain"
         txs.append({
             "id": f"trf-out-{to.id}",
@@ -433,7 +440,7 @@ def get_wallet_transactions(
             "status": "approved"
         })
     for ti in transfers_in:
-        from_wallet = db.query(Wallet).filter(Wallet.id == ti.from_wallet_id).first()
+        from_wallet = db.query(Wallet).filter(Wallet.id == ti.from_wallet_id, Wallet.user_id == current_user.id).first()
         from_name = from_wallet.name if from_wallet else "Dompet Lain"
         txs.append({
             "id": f"trf-in-{ti.id}",

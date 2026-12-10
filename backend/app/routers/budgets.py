@@ -4,7 +4,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, extract
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.core.validators import validate_positive_amount
 from app.models.models import Budget, Expense, Category, User
+from app.routers.categories import can_user_access_category
 from app.schemas.schemas import BudgetCreate
 
 router = APIRouter(prefix="/api/budgets", tags=["Budgets"])
@@ -79,11 +81,10 @@ def create_or_update_budget(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if req.limit_amount <= 0:
-        raise HTTPException(status_code=422, detail="Limit budget harus lebih dari 0")
+    validate_positive_amount(req.limit_amount, "Limit budget")
 
-    category = db.query(Category).filter(Category.id == req.category_id).first()
-    if not category:
+    category = db.query(Category).filter(Category.id == req.category_id, Category.is_active == True).first()
+    if not category or not can_user_access_category(category, current_user.id):
         raise HTTPException(status_code=404, detail="Kategori tidak ditemukan")
     if category.is_neutral:
         raise HTTPException(status_code=422, detail="Tidak dapat membuat anggaran untuk kategori sistem/netral")

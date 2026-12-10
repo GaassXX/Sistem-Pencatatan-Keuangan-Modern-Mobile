@@ -11,6 +11,14 @@ from app.models.models import Income, Expense, User
 
 router = APIRouter(tags=["Reports"])
 
+
+def _safe_csv_cell(value: object) -> object:
+    """Cegah CSV Formula Injection saat dibuka di Excel/Spreadsheet."""
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def generate_report_content(
     year: int,
     month: Optional[int],
@@ -36,12 +44,30 @@ def generate_report_content(
     for i in incomes:
         c_name = i.category.name if i.category else "-"
         w_name = i.wallet.name if i.wallet else "-"
-        writer.writerow([f"inc-{i.id}", "Pemasukan", i.date, c_name, w_name, float(i.amount), i.description or "", i.status])
+        writer.writerow([
+            f"inc-{i.id}",
+            "Pemasukan",
+            i.date,
+            _safe_csv_cell(c_name),
+            _safe_csv_cell(w_name),
+            float(i.amount),
+            _safe_csv_cell(i.description or ""),
+            i.status,
+        ])
 
     for e in expenses:
         c_name = e.category.name if e.category else "-"
         w_name = e.wallet.name if e.wallet else "-"
-        writer.writerow([f"exp-{e.id}", "Pengeluaran", e.date, c_name, w_name, float(e.amount), e.description or "", e.status])
+        writer.writerow([
+            f"exp-{e.id}",
+            "Pengeluaran",
+            e.date,
+            _safe_csv_cell(c_name),
+            _safe_csv_cell(w_name),
+            float(e.amount),
+            _safe_csv_cell(e.description or ""),
+            e.status,
+        ])
 
     content = output.getvalue().encode('utf-8')
     ext = "xlsx" if format in ("excel", "xlsx") else "pdf"

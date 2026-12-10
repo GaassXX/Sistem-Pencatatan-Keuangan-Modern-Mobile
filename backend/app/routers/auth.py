@@ -13,6 +13,7 @@ from app.core.database import get_db
 from app.core.rate_limit import (
     get_client_ip,
     login_rate_limiter,
+    otp_verify_rate_limiter,
     register_rate_limiter,
 )
 from fastapi.security import HTTPAuthorizationCredentials
@@ -46,6 +47,7 @@ except ImportError:
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
 _OTP_COOLDOWN_SECONDS = 60
+_OTP_MAX_FAILED_ATTEMPTS = 5
 
 
 def _generate_otp_code() -> str:
@@ -94,6 +96,7 @@ def _create_email_otp(db: Session, email: str, purpose: str) -> EmailOTP:
         purpose=purpose,
         expires_at=now + timedelta(minutes=expire_minutes),
         is_used=False,
+        failed_attempts=0,
         created_at=now,
     )
     db.add(otp)
@@ -134,10 +137,34 @@ def _get_valid_otp(db: Session, email: str, purpose: str, raw_code: str) -> Emai
             detail="Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode OTP baru.",
         )
 
+    if (otp.failed_attempts or 0) >= _OTP_MAX_FAILED_ATTEMPTS:
+        otp.is_used = True
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Terlalu banyak percobaan kode OTP salah (maksimal {_OTP_MAX_FAILED_ATTEMPTS} kali). "
+                "Kode OTP telah hangus, silakan minta kode OTP baru."
+            ),
+        )
+
     if not secrets.compare_digest(otp.code, code):
+        otp.failed_attempts = (otp.failed_attempts or 0) + 1
+        if otp.failed_attempts >= _OTP_MAX_FAILED_ATTEMPTS:
+            otp.is_used = True
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Terlalu banyak percobaan kode OTP salah (maksimal {_OTP_MAX_FAILED_ATTEMPTS} kali). "
+                    "Kode OTP telah hangus, silakan minta kode OTP baru."
+                ),
+            )
+        remaining = _OTP_MAX_FAILED_ATTEMPTS - otp.failed_attempts
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Kode OTP tidak valid. Periksa kembali kode 6 digit dari email Anda.",
+            detail=f"Kode OTP tidak valid. Sisa percobaan: {remaining} kali.",
         )
 
     return otp
@@ -326,10 +353,15 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/verify-email")
-def verify_email(req: VerifyEmailRequest, db: Session = Depends(get_db)):
+def verify_email(req: VerifyEmailRequest, request: Request, db: Session = Depends(get_db)):
     email_norm = req.email.strip().lower()
+    client_ip = get_client_ip(request)
+    otp_key = f"otp:verify:{client_ip}:{email_norm}"
+    otp_verify_rate_limiter.check(otp_key, action_label="percobaan verifikasi OTP")
+
     user = db.query(User).filter(func.lower(User.email) == email_norm).first()
     if not user:
+        otp_verify_rate_limiter.record(otp_key)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Akun dengan email tersebut tidak ditemukan.",
@@ -341,7 +373,13 @@ def verify_email(req: VerifyEmailRequest, db: Session = Depends(get_db)):
             detail="Akun Anda sedang nonaktif. Silakan hubungi administrator.",
         )
 
-    otp = _get_valid_otp(db, email_norm, "register_verify", req.code)
+    try:
+        otp = _get_valid_otp(db, email_norm, "register_verify", req.code)
+    except HTTPException:
+        otp_verify_rate_limiter.record(otp_key)
+        raise
+
+    otp_verify_rate_limiter.reset(otp_key)
     otp.is_used = True
     user.is_verified = True
     db.commit()
@@ -429,8 +467,12 @@ async def forgot_password(req: ForgotPasswordRequest, db: Session = Depends(get_
 
 
 @router.post("/reset-password")
-def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
+def reset_password(req: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
     email_norm = req.email.strip().lower()
+    client_ip = get_client_ip(request)
+    otp_key = f"otp:reset:{client_ip}:{email_norm}"
+    otp_verify_rate_limiter.check(otp_key, action_label="percobaan reset password OTP")
+
     if len(req.new_password or "") < 6:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -439,6 +481,7 @@ def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
 
     user = db.query(User).filter(func.lower(User.email) == email_norm).first()
     if not user:
+        otp_verify_rate_limiter.record(otp_key)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Akun dengan email tersebut tidak ditemukan.",
@@ -450,7 +493,13 @@ def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
             detail="Akun Anda sedang nonaktif. Silakan hubungi administrator.",
         )
 
-    otp = _get_valid_otp(db, email_norm, "reset_password", req.code)
+    try:
+        otp = _get_valid_otp(db, email_norm, "reset_password", req.code)
+    except HTTPException:
+        otp_verify_rate_limiter.record(otp_key)
+        raise
+
+    otp_verify_rate_limiter.reset(otp_key)
     otp.is_used = True
     user.password = get_password_hash(req.new_password)
     user.is_verified = True

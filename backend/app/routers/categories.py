@@ -1,6 +1,7 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user
@@ -39,24 +40,67 @@ DEFAULT_CATEGORIES = [
     {"name": "Biaya Admin", "type": "expense", "icon": "receipt_long", "color": "#EF4444", "is_neutral": False},
 ]
 
+DEFAULT_CATEGORY_NAMES = {c["name"] for c in DEFAULT_CATEGORIES}
+
+
+def is_system_default_category(cat: Category) -> bool:
+    return (
+        bool(cat.is_neutral)
+        or (cat.name in DEFAULT_CATEGORY_NAMES)
+        or (cat.created_by is None)
+    )
+
+
+def can_user_access_category(cat: Category, user_id: int) -> bool:
+    return is_system_default_category(cat) or cat.created_by == user_id
+
+
 def seed_categories_if_empty(db: Session):
+    changed = False
     for c in DEFAULT_CATEGORIES:
         existing = db.query(Category).filter(Category.name == c["name"]).first()
         if not existing:
-            db.add(Category(**c, is_active=True, created_by=1))
+            db.add(Category(**c, is_active=True, created_by=None))
+            changed = True
         else:
-            if hasattr(existing, "is_neutral") and existing.is_neutral != c.get("is_neutral", False):
-                existing.is_neutral = c.get("is_neutral", False)
-    db.commit()
+            if existing.is_active is not True:
+                existing.is_active = True
+                changed = True
+            if existing.name != c["name"]:
+                existing.name = c["name"]
+                changed = True
+            if existing.type != c["type"]:
+                existing.type = c["type"]
+                changed = True
+            target_neutral = c.get("is_neutral", False)
+            if existing.is_neutral is None or bool(existing.is_neutral) != target_neutral:
+                existing.is_neutral = target_neutral
+                changed = True
+            if not existing.icon and c.get("icon"):
+                existing.icon = c["icon"]
+                changed = True
+            if not existing.color and c.get("color"):
+                existing.color = c["color"]
+                changed = True
+    if changed:
+        db.commit()
 
 @router.get("/categories")
 def get_categories(
     type: Optional[str] = Query(None),
     include_neutral: bool = Query(False),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     seed_categories_if_empty(db)
-    query = db.query(Category).filter(Category.is_active == True)
+    query = db.query(Category).filter(
+        Category.is_active == True,
+        or_(
+            Category.name.in_(DEFAULT_CATEGORY_NAMES),
+            Category.created_by.is_(None),
+            Category.created_by == current_user.id,
+        ),
+    )
     if not include_neutral:
         query = query.filter(Category.is_neutral == False)
     if type:
@@ -99,12 +143,26 @@ def create_category(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    existing = db.query(Category).filter(Category.name == req.name).first()
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="Nama kategori wajib diisi")
+    if req.type not in ("income", "expense"):
+        raise HTTPException(status_code=422, detail="Tipe kategori harus 'income' atau 'expense'")
+
+    existing = db.query(Category).filter(
+        Category.name == clean_name,
+        Category.is_active == True,
+        or_(
+            Category.name.in_(DEFAULT_CATEGORY_NAMES),
+            Category.created_by.is_(None),
+            Category.created_by == current_user.id,
+        ),
+    ).first()
     if existing:
-        raise HTTPException(status_code=422, detail=f"Kategori '{req.name}' sudah ada")
+        raise HTTPException(status_code=422, detail=f"Kategori '{clean_name}' sudah ada")
 
     cat = Category(
-        name=req.name,
+        name=clean_name,
         type=req.type,
         icon=req.icon,
         color=req.color or "#6B7280",
@@ -135,18 +193,34 @@ def update_category(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    cat = db.query(Category).filter(Category.id == id).first()
+    cat = db.query(Category).filter(Category.id == id, Category.is_active == True).first()
     if not cat:
         raise HTTPException(status_code=404, detail="Kategori tidak ditemukan")
-    if cat.is_neutral:
-        raise HTTPException(status_code=422, detail="Kategori sistem tidak dapat diubah")
+    if is_system_default_category(cat):
+        raise HTTPException(status_code=403, detail="Kategori bawaan sistem tidak dapat diubah")
+    if cat.created_by != current_user.id:
+        raise HTTPException(status_code=404, detail="Kategori tidak ditemukan")
 
     if req.name is not None:
-        dup = db.query(Category).filter(Category.name == req.name, Category.id != id).first()
+        clean_name = req.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=422, detail="Nama kategori wajib diisi")
+        dup = db.query(Category).filter(
+            Category.name == clean_name,
+            Category.id != id,
+            Category.is_active == True,
+            or_(
+                Category.name.in_(DEFAULT_CATEGORY_NAMES),
+                Category.created_by.is_(None),
+                Category.created_by == current_user.id,
+            ),
+        ).first()
         if dup:
-            raise HTTPException(status_code=422, detail=f"Nama kategori '{req.name}' sudah digunakan")
-        cat.name = req.name
+            raise HTTPException(status_code=422, detail=f"Nama kategori '{clean_name}' sudah digunakan")
+        cat.name = clean_name
     if req.type is not None:
+        if req.type not in ("income", "expense"):
+            raise HTTPException(status_code=422, detail="Tipe kategori harus 'income' atau 'expense'")
         cat.type = req.type
     if req.icon is not None:
         cat.icon = req.icon
@@ -174,11 +248,13 @@ def delete_category(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    cat = db.query(Category).filter(Category.id == id).first()
+    cat = db.query(Category).filter(Category.id == id, Category.is_active == True).first()
     if not cat:
         raise HTTPException(status_code=404, detail="Kategori tidak ditemukan")
-    if cat.is_neutral:
-        raise HTTPException(status_code=422, detail="Kategori sistem tidak dapat dihapus")
+    if is_system_default_category(cat):
+        raise HTTPException(status_code=403, detail="Kategori bawaan sistem tidak dapat dihapus")
+    if cat.created_by != current_user.id:
+        raise HTTPException(status_code=404, detail="Kategori tidak ditemukan")
 
     # Soft delete: nonaktifkan agar data transaksi lama tidak rusak
     cat.is_active = False

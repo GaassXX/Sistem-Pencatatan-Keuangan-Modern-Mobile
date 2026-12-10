@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func as sqlfunc
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.core.validators import validate_positive_amount
 from app.models.models import Debt, Expense, Income, Wallet, Category, User
 from app.schemas.schemas import DebtCreate, DebtUpdate, DebtPayRequest
 
@@ -13,9 +14,9 @@ router = APIRouter(prefix="/api/debts", tags=["Debts & Receivables"])
 def format_debt(db: Session, debt: Debt) -> dict:
     is_debt = (debt.type == "debt")
     if is_debt:
-        records = db.query(Expense).filter(Expense.debt_id == debt.id).all()
+        records = db.query(Expense).filter(Expense.debt_id == debt.id, Expense.user_id == debt.user_id).all()
     else:
-        records = db.query(Income).filter(Income.debt_id == debt.id).all()
+        records = db.query(Income).filter(Income.debt_id == debt.id, Income.user_id == debt.user_id).all()
 
     paid_amount = 0.0
     payments = []
@@ -94,8 +95,7 @@ def create_debt(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if req.amount <= 0:
-        raise HTTPException(status_code=422, detail="Jumlah hutang harus lebih dari 0")
+    validate_positive_amount(req.amount, "Jumlah hutang/piutang")
     
     debt = Debt(
         user_id=current_user.id,
@@ -146,6 +146,7 @@ def update_debt(
     if req.person_name is not None:
         debt.person_name = req.person_name
     if req.amount is not None:
+        validate_positive_amount(req.amount, "Jumlah hutang/piutang")
         debt.amount = req.amount
     if req.due_date is not None:
         debt.due_date = req.due_date
@@ -197,17 +198,16 @@ def pay_debt_installment(
         raise HTTPException(status_code=404, detail="Data hutang/piutang tidak ditemukan")
     if debt.status == "paid":
         raise HTTPException(status_code=422, detail=f"{'Hutang' if debt.type == 'debt' else 'Piutang'} ini sudah lunas")
-    if req.amount <= 0:
-        raise HTTPException(status_code=422, detail="Nominal pembayaran harus lebih dari 0")
+    validate_positive_amount(req.amount, "Nominal pembayaran")
 
     # Hitung pembayaran yang telah disetujui sebelumnya
     if debt.type == "debt":
         paid_so_far = db.query(sqlfunc.coalesce(sqlfunc.sum(Expense.amount), 0.0)).filter(
-            Expense.debt_id == debt.id, Expense.status == "approved"
+            Expense.debt_id == debt.id, Expense.user_id == current_user.id, Expense.status == "approved"
         ).scalar()
     else:
         paid_so_far = db.query(sqlfunc.coalesce(sqlfunc.sum(Income.amount), 0.0)).filter(
-            Income.debt_id == debt.id, Income.status == "approved"
+            Income.debt_id == debt.id, Income.user_id == current_user.id, Income.status == "approved"
         ).scalar()
 
     total_amount = float(debt.amount or 0.0)

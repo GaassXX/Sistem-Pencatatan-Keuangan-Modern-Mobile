@@ -26,6 +26,8 @@ try:
             for sqlite_ddl in [
                 "ALTER TABLE categories ADD COLUMN is_neutral BOOLEAN DEFAULT 0",
                 "ALTER TABLE categories ADD COLUMN created_by INT NULL DEFAULT 1",
+                "UPDATE categories SET is_active = 1 WHERE is_active IS NULL",
+                "UPDATE categories SET is_neutral = 0 WHERE is_neutral IS NULL",
                 "ALTER TABLE saving_deposits ADD COLUMN wallet_id INT NULL",
                 "ALTER TABLE users ADD COLUMN google_id VARCHAR(255) NULL",
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_id ON users (google_id)",
@@ -48,6 +50,8 @@ try:
                 "ALTER TABLE categories ADD COLUMN color VARCHAR(30) NULL",
                 "ALTER TABLE categories ADD COLUMN is_neutral BOOLEAN DEFAULT 0",
                 "ALTER TABLE categories MODIFY COLUMN created_by INT NULL",
+                "UPDATE categories SET is_active = 1 WHERE is_active IS NULL",
+                "UPDATE categories SET is_neutral = 0 WHERE is_neutral IS NULL",
                 "ALTER TABLE users ADD COLUMN avatar_url VARCHAR(255) NULL",
                 "ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT 1",
                 "ALTER TABLE users ADD COLUMN is_verified BOOLEAN DEFAULT 1",

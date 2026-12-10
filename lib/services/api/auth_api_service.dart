@@ -21,9 +21,14 @@ class EmailNotVerifiedException implements Exception {
 }
 
 class AuthApiService {
-  /// Web Client ID Google OAuth 2.0 (format: xxx.apps.googleusercontent.com).
-  /// Samakan nilainya dengan GOOGLE_CLIENT_ID di backend/.env.
-  static const String googleWebClientId = '1087554254043-7onksp38qbb71t3lqps8mjves41hvslj.apps.googleusercontent.com';
+  /// Web Client ID Google OAuth 2.0 (publik, BUKAN Client Secret).
+  /// Dapat di-override saat build via:
+  ///   flutter build apk --dart-define=GOOGLE_WEB_CLIENT_ID=xxx.apps.googleusercontent.com
+  static const String googleWebClientId = String.fromEnvironment(
+    'GOOGLE_WEB_CLIENT_ID',
+    defaultValue:
+        '1087554254043-7onksp38qbb71t3lqps8mjves41hvslj.apps.googleusercontent.com',
+  );
   /// Memeriksa apakah ada sesi login yang valid saat cold start.
   static Future<bool> checkSession() async {
     final savedToken = await ApiClient.loadToken();
