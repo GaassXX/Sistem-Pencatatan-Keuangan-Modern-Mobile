@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../constants/app_colors.dart';
 
@@ -460,4 +462,202 @@ class _GoogleLogoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Input kode OTP 6 digit angka yang ringan (1 TextFormField + autofill + paste).
+class OtpCodeInput extends StatelessWidget {
+  final TextEditingController controller;
+  final String label;
+  final ValueChanged<String>? onSubmitted;
+  final String? Function(String?)? validator;
+
+  const OtpCodeInput({
+    super.key,
+    required this.controller,
+    this.label = 'Kode OTP (6 Digit)',
+    this.onSubmitted,
+    this.validator,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? AppColors.surfaceDark : Colors.white;
+    final borderCol = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final labelColor =
+        isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
+    final hintColor =
+        isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8);
+
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(color: borderCol, width: 1.2),
+    );
+    final focusBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: const BorderSide(color: Color(0xFF5B4DFF), width: 1.8),
+    );
+    final errorBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: const BorderSide(color: AppColors.expense, width: 1.2),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: labelColor,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          textAlign: TextAlign.center,
+          maxLength: 6,
+          autofillHints: const [AutofillHints.oneTimeCode],
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(6),
+          ],
+          onFieldSubmitted: onSubmitted,
+          validator: validator ??
+              (value) {
+                final trimmed = value?.trim() ?? '';
+                if (trimmed.isEmpty) {
+                  return 'Kode OTP wajib diisi';
+                }
+                if (trimmed.length != 6) {
+                  return 'Masukkan 6 digit angka OTP';
+                }
+                return null;
+              },
+          style: TextStyle(
+            color: labelColor,
+            fontSize: 24,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 10,
+          ),
+          decoration: InputDecoration(
+            counterText: '',
+            hintText: '••••••',
+            filled: true,
+            fillColor: bg,
+            border: border,
+            enabledBorder: border,
+            focusedBorder: focusBorder,
+            errorBorder: errorBorder,
+            focusedErrorBorder: errorBorder,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            hintStyle: TextStyle(
+              color: hintColor,
+              fontSize: 22,
+              letterSpacing: 10,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Tombol Kirim Ulang OTP dengan hitung mundur berbasis ValueNotifier
+/// agar hanya widget kecil ini yang rebuild setiap detik (ringan untuk Android < 10).
+class OtpResendCountdown extends StatelessWidget {
+  final ValueListenable<int> cooldownSeconds;
+  final ValueListenable<bool> resending;
+  final VoidCallback onResend;
+
+  const OtpResendCountdown({
+    super.key,
+    required this.cooldownSeconds,
+    required this.resending,
+    required this.onResend,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final subTextColor =
+        isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
+    const brandColor = Color(0xFF5B4DFF);
+
+    return ValueListenableBuilder<int>(
+      valueListenable: cooldownSeconds,
+      builder: (context, remaining, _) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: resending,
+          builder: (context, isResending, __) {
+            if (isResending) {
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: brandColor,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Mengirim ulang kode OTP...',
+                    style: TextStyle(fontSize: 13, color: subTextColor),
+                  ),
+                ],
+              );
+            }
+
+            if (remaining > 0) {
+              return Text(
+                'Kirim ulang kode dalam ${remaining}d',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: subTextColor,
+                ),
+              );
+            }
+
+            return Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              children: [
+                Text(
+                  'Belum menerima kode?',
+                  style: TextStyle(fontSize: 13, color: subTextColor),
+                ),
+                TextButton(
+                  onPressed: onResend,
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text(
+                    'Kirim Ulang Kode',
+                    style: TextStyle(
+                      color: brandColor,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
 }

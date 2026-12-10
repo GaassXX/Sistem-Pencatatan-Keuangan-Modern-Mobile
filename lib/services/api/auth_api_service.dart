@@ -1,9 +1,24 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
 import 'api_client.dart';
+
+/// Exception khusus ketika akun login menggunakan email/password belum diverifikasi OTP.
+class EmailNotVerifiedException implements Exception {
+  final String email;
+  final String message;
+
+  const EmailNotVerifiedException({
+    required this.email,
+    required this.message,
+  });
+
+  @override
+  String toString() => message;
+}
 
 class AuthApiService {
   /// Web Client ID Google OAuth 2.0 (format: xxx.apps.googleusercontent.com).
@@ -70,8 +85,19 @@ class AuthApiService {
       fallbackError: 'Registrasi gagal',
     );
 
-    final data = Map<String, dynamic>.from(body['data'] as Map);
-    ApiClient.token = data['token']?.toString();
+    final data = body['data'] is Map
+        ? Map<String, dynamic>.from(body['data'] as Map)
+        : <String, dynamic>{};
+
+    final requiresVerification = data['requires_verification'] == true;
+    final token = data['token']?.toString();
+    if (!requiresVerification && token != null && token.isNotEmpty) {
+      await ApiClient.saveToken(token);
+    }
+
+    if (body['message'] != null) {
+      data['message'] = body['message'].toString();
+    }
     return data;
   }
 
@@ -79,20 +105,111 @@ class AuthApiService {
     String email,
     String password,
   ) async {
-    final body = await ApiClient.postJson(
+    final response = await http.post(
       ApiClient.uri('/auth/login'),
-      {
+      headers: ApiClient.headers(withAuth: false, jsonContent: true),
+      body: jsonEncode({
         'email': email,
         'password': password,
+      }),
+    );
+    final body = ApiClient.decodeBody(response.body);
+
+    if (response.statusCode == 200 && body['success'] == true) {
+      final userToken = body['data']['token'] as String;
+      await ApiClient.saveToken(userToken);
+      return body;
+    }
+
+    final dataMap = body['data'] is Map ? body['data'] as Map : null;
+    final isUnverified = response.statusCode == 403 &&
+        (body['error_code'] == 'EMAIL_NOT_VERIFIED' ||
+            body['requires_verification'] == true ||
+            dataMap?['requires_verification'] == true);
+
+    if (isUnverified) {
+      final targetEmail =
+          dataMap?['email']?.toString().trim().isNotEmpty == true
+              ? dataMap!['email'].toString().trim()
+              : email.trim();
+      throw EmailNotVerifiedException(
+        email: targetEmail,
+        message: body['message']?.toString() ??
+            'Email belum diverifikasi. Silakan masukkan kode OTP yang dikirim ke email Anda.',
+      );
+    }
+
+    ApiClient.throwResponseError(body, 'Login gagal');
+  }
+
+  static Future<Map<String, dynamic>> verifyEmail(
+    String email,
+    String code,
+  ) async {
+    final body = await ApiClient.postJson(
+      ApiClient.uri('/auth/verify-email'),
+      {
+        'email': email.trim(),
+        'code': code.trim(),
       },
       withAuth: false,
       validStatusCodes: const [200],
-      fallbackError: 'Login gagal',
+      fallbackError: 'Verifikasi email gagal',
     );
 
-    final userToken = body['data']['token'] as String;
+    final data = body['data'];
+    final userToken = data is Map ? data['token']?.toString() : null;
+    if (userToken == null || userToken.isEmpty) {
+      throw Exception('Token sesi dari server tidak ditemukan');
+    }
     await ApiClient.saveToken(userToken);
     return body;
+  }
+
+  static Future<Map<String, dynamic>> resendOtp(
+    String email,
+    String purpose,
+  ) {
+    return ApiClient.postJson(
+      ApiClient.uri('/auth/resend-otp'),
+      {
+        'email': email.trim(),
+        'purpose': purpose,
+      },
+      withAuth: false,
+      validStatusCodes: const [200],
+      fallbackError: 'Gagal mengirim ulang kode OTP',
+    );
+  }
+
+  static Future<Map<String, dynamic>> forgotPassword(String email) {
+    return ApiClient.postJson(
+      ApiClient.uri('/auth/forgot-password'),
+      {
+        'email': email.trim(),
+      },
+      withAuth: false,
+      validStatusCodes: const [200],
+      fallbackError: 'Gagal mengirim kode OTP reset password',
+    );
+  }
+
+  static Future<Map<String, dynamic>> resetPassword(
+    String email,
+    String code,
+    String newPassword,
+  ) {
+    return ApiClient.postJson(
+      ApiClient.uri('/auth/reset-password'),
+      {
+        'email': email.trim(),
+        'code': code.trim(),
+        'new_password': newPassword,
+      },
+      withAuth: false,
+      validStatusCodes: const [200],
+      fallbackError: 'Gagal mengatur ulang password',
+    );
   }
 
   static Future<Map<String, dynamic>> loginWithGoogle(String idToken) async {

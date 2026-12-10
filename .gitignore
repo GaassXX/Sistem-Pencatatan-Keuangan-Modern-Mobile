@@ -31,7 +31,9 @@ backend/.venv/
 
 # Environment Variables & Secrets (SANGAT PENTING: JANGAN DI-PUSH)
 .env
+**/.env
 .env.*
+**/.env.*
 backend/.env
 backend/.env.*
 *.env

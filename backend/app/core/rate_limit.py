@@ -88,3 +88,4 @@ class InMemoryRateLimiter:
 # Maksimal 5 percobaan, jeda 15 menit (900 detik)
 login_rate_limiter = InMemoryRateLimiter(max_attempts=5, window_seconds=15 * 60)
 register_rate_limiter = InMemoryRateLimiter(max_attempts=5, window_seconds=15 * 60)
+otp_verify_rate_limiter = InMemoryRateLimiter(max_attempts=10, window_seconds=15 * 60)

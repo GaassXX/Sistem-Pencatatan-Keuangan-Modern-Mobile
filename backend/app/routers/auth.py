@@ -1,8 +1,10 @@
 import secrets
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -18,11 +20,21 @@ from app.core.security import (
     verify_password, get_password_hash, create_access_token, get_current_user,
     revoke_token, security_bearer
 )
-from app.models.models import User, Wallet
+from app.models.models import EmailOTP, User, Wallet
 from app.routers.categories import seed_categories_if_empty
 from app.schemas.schemas import (
-    LoginRequest, GoogleAuthRequest, RegisterRequest, ProfileUpdateRequest, ApiResponse, UserOut
+    LoginRequest,
+    GoogleAuthRequest,
+    RegisterRequest,
+    VerifyEmailRequest,
+    ResendOtpRequest,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
+    ProfileUpdateRequest,
+    ApiResponse,
+    UserOut,
 )
+from app.services.email_service import send_otp_email
 
 try:
     from google.oauth2 import id_token as google_id_token
@@ -32,6 +44,103 @@ except ImportError:
     google_requests = None
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
+
+_OTP_COOLDOWN_SECONDS = 60
+
+
+def _generate_otp_code() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def _check_otp_cooldown(db: Session, email: str, purpose: str) -> None:
+    latest = (
+        db.query(EmailOTP)
+        .filter(
+            func.lower(EmailOTP.email) == email,
+            EmailOTP.purpose == purpose,
+        )
+        .order_by(EmailOTP.created_at.desc(), EmailOTP.id.desc())
+        .first()
+    )
+    if not latest or not latest.created_at:
+        return
+    elapsed = (datetime.utcnow() - latest.created_at).total_seconds()
+    if elapsed < _OTP_COOLDOWN_SECONDS:
+        remaining = max(1, int(_OTP_COOLDOWN_SECONDS - elapsed))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Tunggu {remaining} detik sebelum meminta kode OTP baru.",
+            headers={"Retry-After": str(remaining)},
+        )
+
+
+def _create_email_otp(db: Session, email: str, purpose: str) -> EmailOTP:
+    # Nonaktifkan OTP lama yang belum dipakai untuk email & purpose yang sama
+    (
+        db.query(EmailOTP)
+        .filter(
+            func.lower(EmailOTP.email) == email,
+            EmailOTP.purpose == purpose,
+            EmailOTP.is_used == False,
+        )
+        .update({"is_used": True}, synchronize_session=False)
+    )
+
+    now = datetime.utcnow()
+    expire_minutes = max(1, int(settings.OTP_EXPIRE_MINUTES or 10))
+    otp = EmailOTP(
+        email=email,
+        code=_generate_otp_code(),
+        purpose=purpose,
+        expires_at=now + timedelta(minutes=expire_minutes),
+        is_used=False,
+        created_at=now,
+    )
+    db.add(otp)
+    db.commit()
+    db.refresh(otp)
+    return otp
+
+
+def _get_valid_otp(db: Session, email: str, purpose: str, raw_code: str) -> EmailOTP:
+    code = (raw_code or "").strip()
+    if len(code) != 6 or not code.isdigit():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Kode OTP harus terdiri dari 6 digit angka.",
+        )
+
+    otp = (
+        db.query(EmailOTP)
+        .filter(
+            func.lower(EmailOTP.email) == email,
+            EmailOTP.purpose == purpose,
+            EmailOTP.is_used == False,
+        )
+        .order_by(EmailOTP.created_at.desc(), EmailOTP.id.desc())
+        .first()
+    )
+    if not otp:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Kode OTP tidak ditemukan atau sudah digunakan. Silakan minta kode baru.",
+        )
+
+    if otp.expires_at < datetime.utcnow():
+        otp.is_used = True
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode OTP baru.",
+        )
+
+    if not secrets.compare_digest(otp.code, code):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Kode OTP tidak valid. Periksa kembali kode 6 digit dari email Anda.",
+        )
+
+    return otp
 
 
 def _initialize_new_user_data(db: Session, user: User) -> None:
@@ -69,6 +178,7 @@ def serialize_user(user: User) -> dict:
         "email": user.email,
         "role": user.role,
         "is_active": user.is_active,
+        "is_verified": bool(user.is_verified) if user.is_verified is not None else True,
         "is_independent": user.is_independent,
         "parent_id": user.parent_id,
         "avatar_url": user.avatar_url,
@@ -78,53 +188,78 @@ def serialize_user(user: User) -> dict:
     }
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(req: RegisterRequest, request: Request, db: Session = Depends(get_db)):
+async def register(req: RegisterRequest, request: Request, db: Session = Depends(get_db)):
     client_ip = get_client_ip(request)
     reg_key = f"register:ip:{client_ip}"
     register_rate_limiter.check(reg_key, action_label="percobaan registrasi")
     register_rate_limiter.record(reg_key)
+
+    email_norm = req.email.strip().lower()
+    name_clean = req.name.strip()
+
+    if not name_clean:
+        raise HTTPException(status_code=422, detail="Nama lengkap wajib diisi")
 
     if len(req.password) < 8:
         raise HTTPException(status_code=422, detail="Password minimal 8 karakter")
 
     if req.password_confirmation and req.password != req.password_confirmation:
         raise HTTPException(status_code=422, detail="Konfirmasi password tidak cocok")
-    
-    existing_user = db.query(User).filter(User.email == req.email).first()
-    if existing_user:
-        raise HTTPException(status_code=422, detail="Email sudah terdaftar")
-    
+
     role = "personal"
     if req.account_type == "parent":
         role = "parent"
     elif req.account_type == "child":
         role = "child"
-    
+
     is_independent = req.account_type == "independent"
 
-    user = User(
-        name=req.name,
-        email=req.email,
-        password=get_password_hash(req.password),
-        role=role,
-        is_independent=is_independent,
-        is_active=True
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
+    existing_user = db.query(User).filter(func.lower(User.email) == email_norm).first()
+    if existing_user:
+        if existing_user.is_verified is not False:
+            raise HTTPException(status_code=422, detail="Email sudah terdaftar")
 
-    # Inisialisasi dompet default & kategori default
-    _initialize_new_user_data(db, user)
+        # Akun belum diverifikasi: perbarui data & kirim ulang OTP baru agar tidak terkunci
+        existing_user.name = name_clean
+        existing_user.password = get_password_hash(req.password)
+        existing_user.role = role
+        existing_user.is_independent = is_independent
+        existing_user.is_active = True
+        db.commit()
+        db.refresh(existing_user)
+        user = existing_user
 
-    token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
+        has_wallet = db.query(Wallet).filter(Wallet.user_id == user.id).first()
+        if not has_wallet:
+            _initialize_new_user_data(db, user)
+    else:
+        user = User(
+            name=name_clean,
+            email=email_norm,
+            password=get_password_hash(req.password),
+            role=role,
+            is_independent=is_independent,
+            is_active=True,
+            is_verified=False,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        # Inisialisasi dompet default & kategori default
+        _initialize_new_user_data(db, user)
+
+    otp = _create_email_otp(db, email_norm, "register_verify")
+    await send_otp_email(email_norm, otp.code, "register_verify", user_name=user.name)
 
     return {
         "success": True,
-        "message": "Registrasi berhasil",
+        "message": "Pendaftaran berhasil! Silakan cek email Anda untuk memasukkan kode OTP 6 digit.",
         "data": {
-            "token": token,
-            "user": serialize_user(user)
+            "requires_verification": True,
+            "email": user.email,
+            "expires_in_minutes": max(1, int(settings.OTP_EXPIRE_MINUTES or 10)),
+            "user": serialize_user(user),
         }
     }
 
@@ -138,7 +273,7 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     login_rate_limiter.check(acct_key, action_label="percobaan login gagal")
     login_rate_limiter.check(ip_key, action_label="percobaan login gagal")
 
-    user = db.query(User).filter(User.email == req.email).first()
+    user = db.query(User).filter(func.lower(User.email) == email_norm).first()
     if not user or not verify_password(req.password, user.password):
         rem_acct = login_rate_limiter.record(acct_key)
         rem_ip = login_rate_limiter.record(ip_key)
@@ -157,6 +292,27 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     login_rate_limiter.reset(acct_key)
     login_rate_limiter.reset(ip_key)
 
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Akun Anda sedang nonaktif. Silakan hubungi administrator.",
+        )
+
+    if user.is_verified is False:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "success": False,
+                "error_code": "EMAIL_NOT_VERIFIED",
+                "requires_verification": True,
+                "message": "Email belum diverifikasi. Silakan masukkan kode OTP yang dikirim ke email Anda.",
+                "data": {
+                    "requires_verification": True,
+                    "email": user.email,
+                },
+            },
+        )
+
     token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
 
     return {
@@ -166,6 +322,144 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
             "token": token,
             "user": serialize_user(user)
         }
+    }
+
+
+@router.post("/verify-email")
+def verify_email(req: VerifyEmailRequest, db: Session = Depends(get_db)):
+    email_norm = req.email.strip().lower()
+    user = db.query(User).filter(func.lower(User.email) == email_norm).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Akun dengan email tersebut tidak ditemukan.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Akun Anda sedang nonaktif. Silakan hubungi administrator.",
+        )
+
+    otp = _get_valid_otp(db, email_norm, "register_verify", req.code)
+    otp.is_used = True
+    user.is_verified = True
+    db.commit()
+    db.refresh(user)
+
+    token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
+
+    return {
+        "success": True,
+        "message": "Email berhasil diverifikasi",
+        "data": {
+            "token": token,
+            "user": serialize_user(user),
+        }
+    }
+
+
+@router.post("/resend-otp")
+async def resend_otp(req: ResendOtpRequest, db: Session = Depends(get_db)):
+    email_norm = req.email.strip().lower()
+    user = db.query(User).filter(func.lower(User.email) == email_norm).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Akun dengan email tersebut tidak ditemukan.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Akun Anda sedang nonaktif. Silakan hubungi administrator.",
+        )
+
+    if req.purpose == "register_verify" and user.is_verified is not False:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email ini sudah terverifikasi. Silakan langsung masuk.",
+        )
+
+    _check_otp_cooldown(db, email_norm, req.purpose)
+    otp = _create_email_otp(db, email_norm, req.purpose)
+    await send_otp_email(email_norm, otp.code, req.purpose, user_name=user.name)
+
+    return {
+        "success": True,
+        "message": "Kode OTP baru telah dikirim ke email Anda.",
+        "data": {
+            "email": user.email,
+            "purpose": req.purpose,
+            "cooldown_seconds": _OTP_COOLDOWN_SECONDS,
+            "expires_in_minutes": max(1, int(settings.OTP_EXPIRE_MINUTES or 10)),
+        }
+    }
+
+
+@router.post("/forgot-password")
+async def forgot_password(req: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    email_norm = req.email.strip().lower()
+    user = db.query(User).filter(func.lower(User.email) == email_norm).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Email tidak terdaftar pada sistem FinChat.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Akun Anda sedang nonaktif. Silakan hubungi administrator.",
+        )
+
+    _check_otp_cooldown(db, email_norm, "reset_password")
+    otp = _create_email_otp(db, email_norm, "reset_password")
+    await send_otp_email(email_norm, otp.code, "reset_password", user_name=user.name)
+
+    return {
+        "success": True,
+        "message": "Kode OTP reset password telah dikirim ke email Anda.",
+        "data": {
+            "email": user.email,
+            "cooldown_seconds": _OTP_COOLDOWN_SECONDS,
+            "expires_in_minutes": max(1, int(settings.OTP_EXPIRE_MINUTES or 10)),
+        }
+    }
+
+
+@router.post("/reset-password")
+def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
+    email_norm = req.email.strip().lower()
+    if len(req.new_password or "") < 6:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Password baru minimal 6 karakter.",
+        )
+
+    user = db.query(User).filter(func.lower(User.email) == email_norm).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Akun dengan email tersebut tidak ditemukan.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Akun Anda sedang nonaktif. Silakan hubungi administrator.",
+        )
+
+    otp = _get_valid_otp(db, email_norm, "reset_password", req.code)
+    otp.is_used = True
+    user.password = get_password_hash(req.new_password)
+    user.is_verified = True
+    db.commit()
+
+    return {
+        "success": True,
+        "message": "Password berhasil diperbarui. Silakan masuk dengan password baru Anda.",
+        "data": None,
     }
 
 
@@ -246,6 +540,9 @@ async def google_auth(
         if not user.google_id:
             user.google_id = google_id
             updated = True
+        if user.is_verified is False:
+            user.is_verified = True
+            updated = True
         if not user.avatar_url and picture:
             user.avatar_url = picture
             updated = True
@@ -263,6 +560,7 @@ async def google_auth(
             role="personal",
             is_independent=True,
             is_active=True,
+            is_verified=True,
             avatar_url=picture,
         )
         db.add(user)

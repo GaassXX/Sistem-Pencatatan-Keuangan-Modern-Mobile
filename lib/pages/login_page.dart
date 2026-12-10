@@ -4,8 +4,10 @@ import 'package:google_sign_in/google_sign_in.dart';
 import '../constants/app_colors.dart';
 import '../services/api_service.dart';
 import '../widgets/auth/auth_widgets.dart';
+import 'forgot_password_page.dart';
 import 'home_page.dart';
 import 'register_page.dart';
+import 'verify_email_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -69,6 +71,9 @@ class _LoginPageState extends State<LoginPage> {
         context,
         MaterialPageRoute(builder: (_) => const HomePage()),
       );
+    } on EmailNotVerifiedException catch (e) {
+      if (!mounted) return;
+      _showUnverifiedEmailDialog(e);
     } catch (e) {
       showMessage(
         e.toString().replaceFirst('Exception: ', ''),
@@ -79,6 +84,66 @@ class _LoginPageState extends State<LoginPage> {
         setState(() => loading = false);
       }
     }
+  }
+
+  void _showUnverifiedEmailDialog(EmailNotVerifiedException error) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: isDark ? AppColors.surfaceDark : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: Text(
+            'Email Belum Diverifikasi',
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              color: isDark ? AppColors.textDarkPrimary : AppColors.textPrimary,
+            ),
+          ),
+          content: Text(
+            error.message,
+            style: TextStyle(
+              fontSize: 13.5,
+              height: 1.45,
+              color: isDark
+                  ? AppColors.textDarkSecondary
+                  : AppColors.textSecondary,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Nanti'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => VerifyEmailPage(
+                      email: error.email,
+                      initialCooldownSeconds: 0,
+                    ),
+                  ),
+                );
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF5B4DFF),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text('Verifikasi Sekarang'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> loginWithGoogle() async {
@@ -286,8 +351,19 @@ class _LoginPageState extends State<LoginPage> {
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton(
-                          onPressed: () => showMessage(
-                              'Silakan hubungi administrator untuk pemulihan akun.'),
+                          onPressed: _isBusy
+                              ? null
+                              : () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => ForgotPasswordPage(
+                                        initialEmail:
+                                            emailController.text.trim(),
+                                      ),
+                                    ),
+                                  );
+                                },
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 4, vertical: 8),

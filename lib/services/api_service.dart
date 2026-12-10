@@ -56,6 +56,28 @@ class ApiService {
   static Future<Map<String, dynamic>> login(String email, String password) =>
       AuthApiService.login(email, password);
 
+  static Future<Map<String, dynamic>> verifyEmail(
+    String email,
+    String code,
+  ) =>
+      AuthApiService.verifyEmail(email, code);
+
+  static Future<Map<String, dynamic>> resendOtp(
+    String email,
+    String purpose,
+  ) =>
+      AuthApiService.resendOtp(email, purpose);
+
+  static Future<Map<String, dynamic>> forgotPassword(String email) =>
+      AuthApiService.forgotPassword(email);
+
+  static Future<Map<String, dynamic>> resetPassword(
+    String email,
+    String code,
+    String newPassword,
+  ) =>
+      AuthApiService.resetPassword(email, code, newPassword);
+
   static Future<Map<String, dynamic>> loginWithGoogle(String idToken) =>
       AuthApiService.loginWithGoogle(idToken);
 

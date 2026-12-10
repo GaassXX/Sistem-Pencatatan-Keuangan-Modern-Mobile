@@ -29,6 +29,10 @@ try:
                 "ALTER TABLE saving_deposits ADD COLUMN wallet_id INT NULL",
                 "ALTER TABLE users ADD COLUMN google_id VARCHAR(255) NULL",
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_id ON users (google_id)",
+                "ALTER TABLE users ADD COLUMN is_verified BOOLEAN DEFAULT 1",
+                "UPDATE users SET is_verified = 1 WHERE is_verified IS NULL",
+                "ALTER TABLE email_otps ADD COLUMN failed_attempts INT DEFAULT 0",
+                "UPDATE email_otps SET failed_attempts = 0 WHERE failed_attempts IS NULL",
             ]:
                 try:
                     conn.execute(text(sqlite_ddl))
@@ -46,6 +50,10 @@ try:
                 "ALTER TABLE categories MODIFY COLUMN created_by INT NULL",
                 "ALTER TABLE users ADD COLUMN avatar_url VARCHAR(255) NULL",
                 "ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT 1",
+                "ALTER TABLE users ADD COLUMN is_verified BOOLEAN DEFAULT 1",
+                "UPDATE users SET is_verified = 1 WHERE is_verified IS NULL",
+                "ALTER TABLE email_otps ADD COLUMN failed_attempts INT DEFAULT 0",
+                "UPDATE email_otps SET failed_attempts = 0 WHERE failed_attempts IS NULL",
                 "ALTER TABLE users ADD COLUMN is_independent BOOLEAN DEFAULT 1",
                 "ALTER TABLE users ADD COLUMN google_id VARCHAR(255) NULL",
                 "CREATE UNIQUE INDEX ix_users_google_id ON users (google_id)",
@@ -128,20 +136,29 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    errors = exc.errors()
+    raw_errors = exc.errors()
+    # Bersihkan field 'input' agar password/token/OTP tidak bocor ke log atau respons 422
+    sanitized_errors = [
+        {
+            "loc": e.get("loc", []),
+            "msg": e.get("msg", ""),
+            "type": e.get("type", ""),
+        }
+        for e in raw_errors
+    ]
     first_msg = "Validasi data gagal"
-    if errors:
-        loc_parts = [str(l) for l in errors[0].get("loc", []) if l != "body"]
+    if sanitized_errors:
+        loc_parts = [str(l) for l in sanitized_errors[0].get("loc", []) if l != "body"]
         loc = " -> ".join(loc_parts)
-        msg = errors[0].get("msg", "")
+        msg = sanitized_errors[0].get("msg", "")
         first_msg = f"{loc}: {msg}" if loc else msg
-    print(f"[422 ValidationError] {request.method} {request.url.path} -> {first_msg} | errors={errors}")
+    print(f"[422 ValidationError] {request.method} {request.url.path} -> {first_msg}")
     return JSONResponse(
         status_code=422,
         content={
             "success": False,
             "message": first_msg,
-            "errors": errors,
+            "errors": sanitized_errors,
             "data": None
         }
     )

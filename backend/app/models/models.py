@@ -17,6 +17,7 @@ class User(Base):
     role = Column(String(50), default="personal") # personal, parent, child, admin, super_admin
     parent_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     is_active = Column(Boolean, default=True)
+    is_verified = Column(Boolean, default=True, nullable=False)
     is_independent = Column(Boolean, default=True)
     avatar_url = Column(String(255), nullable=True)
     telegram_chat_id = Column(String(100), nullable=True)
@@ -195,3 +196,16 @@ class Budget(Base):
 
     user = relationship("User", back_populates="budgets")
     category = relationship("Category")
+
+
+class EmailOTP(Base):
+    __tablename__ = "email_otps"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    email = Column(String(255), index=True, nullable=False)
+    code = Column(String(6), nullable=False)
+    purpose = Column(String(50), index=True, nullable=False)  # register_verify, reset_password
+    expires_at = Column(DateTime, nullable=False)
+    is_used = Column(Boolean, default=False, nullable=False)
+    failed_attempts = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

@@ -24,6 +24,22 @@ class RegisterRequest(BaseModel):
     password_confirmation: Optional[str] = None
     account_type: str = "independent" # parent, child, independent
 
+class VerifyEmailRequest(BaseModel):
+    email: str
+    code: str
+
+class ResendOtpRequest(BaseModel):
+    email: str
+    purpose: Literal["register_verify", "reset_password"]
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
 class ProfileUpdateRequest(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
@@ -37,6 +53,7 @@ class UserOut(BaseModel):
     email: str
     role: str
     is_active: bool
+    is_verified: bool = True
     is_independent: bool
     parent_id: Optional[int] = None
     avatar_url: Optional[str] = None

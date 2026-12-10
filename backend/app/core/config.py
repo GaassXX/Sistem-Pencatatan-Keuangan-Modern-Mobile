@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./dompetkuu.db"
 
     ENVIRONMENT: str = "development"
+    DEBUG: bool = False
     # Daftar origin CORS dipisah koma untuk production (mis. "https://app.finchat.id")
     CORS_ORIGINS: str = ""
 
@@ -31,6 +32,14 @@ class Settings(BaseSettings):
 
     # Google Sign-In OAuth 2.0 Web Client ID (format: xxx.apps.googleusercontent.com)
     GOOGLE_CLIENT_ID: str = ""
+
+    # Konfigurasi SMTP Email (Gmail SMTP / App Password) & OTP
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_NAME: str = "FinChat"
+    OTP_EXPIRE_MINUTES: int = 10
 
     @property
     def is_production(self) -> bool:

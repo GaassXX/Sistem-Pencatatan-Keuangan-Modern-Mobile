@@ -6,6 +6,7 @@ import '../services/api_service.dart';
 import '../widgets/auth/auth_widgets.dart';
 import 'home_page.dart';
 import 'login_page.dart';
+import 'verify_email_page.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -63,7 +64,7 @@ class _RegisterPageState extends State<RegisterPage> {
     setState(() => loading = true);
 
     try {
-      await ApiService.register(
+      final result = await ApiService.register(
         name: nameController.text.trim(),
         email: emailController.text.trim(),
         password: passwordController.text,
@@ -72,11 +73,24 @@ class _RegisterPageState extends State<RegisterPage> {
 
       if (!mounted) return;
 
-      showMessage('Pendaftaran berhasil! Silakan masuk.');
+      final targetEmail =
+          result['email']?.toString().trim().isNotEmpty == true
+              ? result['email'].toString().trim()
+              : emailController.text.trim();
+
+      showMessage(
+        result['message']?.toString() ??
+            'Kode OTP 6 digit telah dikirim ke email Anda.',
+      );
 
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => const LoginPage()),
+        MaterialPageRoute(
+          builder: (_) => VerifyEmailPage(
+            email: targetEmail,
+            initialCooldownSeconds: 60,
+          ),
+        ),
       );
     } catch (e) {
       showMessage(
