@@ -14,6 +14,9 @@ class LoginRequest(BaseModel):
     email: str
     password: str
 
+class GoogleAuthRequest(BaseModel):
+    id_token: str
+
 class RegisterRequest(BaseModel):
     name: str
     email: str

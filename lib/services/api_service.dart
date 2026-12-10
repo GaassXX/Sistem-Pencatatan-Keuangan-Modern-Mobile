@@ -56,6 +56,9 @@ class ApiService {
   static Future<Map<String, dynamic>> login(String email, String password) =>
       AuthApiService.login(email, password);
 
+  static Future<Map<String, dynamic>> loginWithGoogle(String idToken) =>
+      AuthApiService.loginWithGoogle(idToken);
+
   static Future<Map<String, dynamic>> getProfile() =>
       AuthApiService.getProfile();
 

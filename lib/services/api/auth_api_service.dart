@@ -1,10 +1,14 @@
 import 'dart:io';
 
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
 import 'api_client.dart';
 
 class AuthApiService {
+  /// Web Client ID Google OAuth 2.0 (format: xxx.apps.googleusercontent.com).
+  /// Samakan nilainya dengan GOOGLE_CLIENT_ID di backend/.env.
+  static const String googleWebClientId = '1087554254043-7onksp38qbb71t3lqps8mjves41hvslj.apps.googleusercontent.com';
   /// Memeriksa apakah ada sesi login yang valid saat cold start.
   static Future<bool> checkSession() async {
     final savedToken = await ApiClient.loadToken();
@@ -91,6 +95,26 @@ class AuthApiService {
     return body;
   }
 
+  static Future<Map<String, dynamic>> loginWithGoogle(String idToken) async {
+    final body = await ApiClient.postJson(
+      ApiClient.uri('/auth/google'),
+      {
+        'id_token': idToken,
+      },
+      withAuth: false,
+      validStatusCodes: const [200],
+      fallbackError: 'Login dengan Google gagal',
+    );
+
+    final data = body['data'];
+    final userToken = data is Map ? data['token']?.toString() : null;
+    if (userToken == null || userToken.isEmpty) {
+      throw Exception('Token sesi dari server tidak ditemukan');
+    }
+    await ApiClient.saveToken(userToken);
+    return body;
+  }
+
   static Future<Map<String, dynamic>> getProfile() {
     return ApiClient.getJson(
       ApiClient.uri('/auth/me'),
@@ -155,6 +179,11 @@ class AuthApiService {
     } catch (_) {
       // Tetap lanjutkan pembersihan token lokal meski server offline
     } finally {
+      try {
+        await GoogleSignIn().signOut();
+      } catch (_) {
+        // Abaikan jika Google Sign-In belum aktif atau gagal sign out
+      }
       await ApiClient.clearToken();
     }
   }

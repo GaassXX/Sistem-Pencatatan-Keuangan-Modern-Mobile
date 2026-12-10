@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../constants/app_colors.dart';
 import '../services/api_service.dart';
@@ -16,9 +17,16 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
+  final GoogleSignIn _googleSignIn = GoogleSignIn(
+    scopes: const ['email', 'profile'],
+    serverClientId: AuthApiService.googleWebClientId,
+  );
 
   bool loading = false;
+  bool googleLoading = false;
   bool obscurePassword = true;
+
+  bool get _isBusy => loading || googleLoading;
 
   @override
   void dispose() {
@@ -27,11 +35,12 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  void showMessage(String message) {
+  void showMessage(String message, {bool isError = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
+        backgroundColor: isError ? AppColors.expense : null,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
@@ -39,6 +48,8 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> login() async {
+    if (_isBusy) return;
+
     final email = emailController.text.trim();
     final password = passwordController.text;
 
@@ -59,10 +70,61 @@ class _LoginPageState extends State<LoginPage> {
         MaterialPageRoute(builder: (_) => const HomePage()),
       );
     } catch (e) {
-      showMessage(e.toString());
+      showMessage(
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
     } finally {
       if (mounted) {
         setState(() => loading = false);
+      }
+    }
+  }
+
+  Future<void> loginWithGoogle() async {
+    if (_isBusy) return;
+
+    setState(() => googleLoading = true);
+
+    try {
+      final googleUser = await _googleSignIn.signIn();
+      if (googleUser == null) {
+        // User membatalkan popup pemilihan akun Google -> tidak tampilkan error
+        return;
+      }
+
+      final googleAuth = await googleUser.authentication;
+      final idToken = googleAuth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        try {
+          await _googleSignIn.signOut();
+        } catch (_) {}
+        showMessage(
+          'Gagal mendapatkan token autentikasi dari Google. Pastikan Web Client ID dan konfigurasi Google Sign-In sudah benar.',
+          isError: true,
+        );
+        return;
+      }
+
+      await ApiService.loginWithGoogle(idToken);
+
+      if (!mounted) return;
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const HomePage()),
+      );
+    } catch (e) {
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+      showMessage(
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => googleLoading = false);
       }
     }
   }
@@ -249,7 +311,16 @@ class _LoginPageState extends State<LoginPage> {
                       AuthButton(
                         text: 'Masuk Sekarang',
                         loading: loading,
-                        onPressed: login,
+                        onPressed: _isBusy ? null : login,
+                      ),
+                      const SizedBox(height: 16),
+                      const AuthOrDivider(),
+                      const SizedBox(height: 16),
+                      GoogleAuthButton(
+                        text: 'Masuk dengan Google',
+                        loading: googleLoading,
+                        enabled: !_isBusy,
+                        onPressed: loginWithGoogle,
                       ),
                     ],
                   ),
@@ -266,13 +337,15 @@ class _LoginPageState extends State<LoginPage> {
                       style: TextStyle(color: subTextColor, fontSize: 13.5),
                     ),
                     GestureDetector(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const RegisterPage()),
-                        );
-                      },
+                      onTap: _isBusy
+                          ? null
+                          : () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => const RegisterPage()),
+                              );
+                            },
                       child: const Text(
                         'Daftar Akun Baru',
                         style: TextStyle(

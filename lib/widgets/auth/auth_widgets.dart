@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../constants/app_colors.dart';
@@ -278,4 +280,184 @@ class AuthButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Pemisah horizontal bertuliskan "atau" di antara login email & login Google.
+class AuthOrDivider extends StatelessWidget {
+  final String label;
+
+  const AuthOrDivider({
+    super.key,
+    this.label = 'atau',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final lineColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final textColor =
+        isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
+
+    return Row(
+      children: [
+        Expanded(child: Divider(color: lineColor, thickness: 1)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+            ),
+          ),
+        ),
+        Expanded(child: Divider(color: lineColor, thickness: 1)),
+      ],
+    );
+  }
+}
+
+/// Tombol autentikasi Google dengan dukungan Light & Dark Mode.
+class GoogleAuthButton extends StatelessWidget {
+  final String text;
+  final bool loading;
+  final bool enabled;
+  final VoidCallback? onPressed;
+
+  const GoogleAuthButton({
+    super.key,
+    required this.text,
+    required this.loading,
+    this.enabled = true,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppColors.surfaceDarkHigh : Colors.white;
+    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final textColor =
+        isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
+    final isInteractive = enabled && !loading && onPressed != null;
+
+    return SizedBox(
+      width: double.infinity,
+      height: 54,
+      child: OutlinedButton(
+        onPressed: isInteractive ? onPressed : null,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: bgColor,
+          disabledBackgroundColor: bgColor.withOpacity(0.65),
+          foregroundColor: textColor,
+          side: BorderSide(color: borderColor, width: 1.2),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          elevation: 0,
+        ),
+        child: loading
+            ? SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: isDark ? Colors.white : const Color(0xFF5B4DFF),
+                ),
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CustomPaint(
+                      painter: _GoogleLogoPainter(),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    text,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: textColor,
+                      letterSpacing: 0.1,
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _GoogleLogoPainter extends CustomPainter {
+  const _GoogleLogoPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final strokeWidth = size.width * 0.2;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.width - strokeWidth) / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    Paint arcPaint(Color color) => Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.butt
+      ..isAntiAlias = true;
+
+    // Merah (atas)
+    canvas.drawArc(
+      rect,
+      1.15 * math.pi,
+      0.65 * math.pi,
+      false,
+      arcPaint(const Color(0xFFEA4335)),
+    );
+    // Kuning (kiri)
+    canvas.drawArc(
+      rect,
+      0.82 * math.pi,
+      0.36 * math.pi,
+      false,
+      arcPaint(const Color(0xFFFBBC05)),
+    );
+    // Hijau (bawah)
+    canvas.drawArc(
+      rect,
+      0.22 * math.pi,
+      0.62 * math.pi,
+      false,
+      arcPaint(const Color(0xFF34A853)),
+    );
+    // Biru (kanan bawah)
+    canvas.drawArc(
+      rect,
+      -0.06 * math.pi,
+      0.30 * math.pi,
+      false,
+      arcPaint(const Color(0xFF4285F4)),
+    );
+
+    // Garis horizontal huruf G (biru)
+    final barPaint = Paint()
+      ..color = const Color(0xFF4285F4)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.butt
+      ..isAntiAlias = true;
+
+    canvas.drawLine(
+      Offset(center.dx, center.dy),
+      Offset(size.width - strokeWidth * 0.12, center.dy),
+      barPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

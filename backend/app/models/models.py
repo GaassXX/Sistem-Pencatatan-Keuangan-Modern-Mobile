@@ -13,6 +13,7 @@ class User(Base):
     name = Column(String(255), nullable=False)
     email = Column(String(255), unique=True, index=True, nullable=False)
     password = Column(String(255), nullable=False)
+    google_id = Column(String(255), unique=True, index=True, nullable=True)
     role = Column(String(50), default="personal") # personal, parent, child, admin, super_admin
     parent_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     is_active = Column(Boolean, default=True)

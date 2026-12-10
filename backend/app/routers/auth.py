@@ -1,8 +1,11 @@
+import secrets
 import uuid
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import (
@@ -16,11 +19,48 @@ from app.core.security import (
     revoke_token, security_bearer
 )
 from app.models.models import User, Wallet
+from app.routers.categories import seed_categories_if_empty
 from app.schemas.schemas import (
-    LoginRequest, RegisterRequest, ProfileUpdateRequest, ApiResponse, UserOut
+    LoginRequest, GoogleAuthRequest, RegisterRequest, ProfileUpdateRequest, ApiResponse, UserOut
 )
 
+try:
+    from google.oauth2 import id_token as google_id_token
+    from google.auth.transport import requests as google_requests
+except ImportError:
+    google_id_token = None
+    google_requests = None
+
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
+
+
+def _initialize_new_user_data(db: Session, user: User) -> None:
+    """Inisialisasi data awal user baru (dompet default & pastikan kategori default tersedia)."""
+    default_wallet = Wallet(
+        user_id=user.id,
+        name="Uang Tunai (Cash)",
+        type="cash",
+        initial_balance=0.0,
+        color="#10B981",
+        icon="payments",
+        is_archived=False
+    )
+    db.add(default_wallet)
+    db.commit()
+    seed_categories_if_empty(db)
+
+
+def _verify_google_id_token(token: str, audience: str) -> dict:
+    if google_id_token is None or google_requests is None:
+        raise RuntimeError(
+            "Dependensi google-auth/requests belum terpasang di server. "
+            "Jalankan: pip install -r requirements.txt"
+        )
+    return google_id_token.verify_oauth2_token(
+        token,
+        google_requests.Request(),
+        audience,
+    )
 
 def serialize_user(user: User) -> dict:
     return {
@@ -74,18 +114,8 @@ def register(req: RegisterRequest, request: Request, db: Session = Depends(get_d
     db.commit()
     db.refresh(user)
 
-    # Buat dompet cash default
-    default_wallet = Wallet(
-        user_id=user.id,
-        name="Uang Tunai (Cash)",
-        type="cash",
-        initial_balance=0.0,
-        color="#10B981",
-        icon="payments",
-        is_archived=False
-    )
-    db.add(default_wallet)
-    db.commit()
+    # Inisialisasi dompet default & kategori default
+    _initialize_new_user_data(db, user)
 
     token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
 
@@ -126,6 +156,119 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
 
     login_rate_limiter.reset(acct_key)
     login_rate_limiter.reset(ip_key)
+
+    token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
+
+    return {
+        "success": True,
+        "message": "Login berhasil",
+        "data": {
+            "token": token,
+            "user": serialize_user(user)
+        }
+    }
+
+
+@router.post("/google")
+async def google_auth(
+    req: GoogleAuthRequest,
+    db: Session = Depends(get_db),
+):
+    client_id = (settings.GOOGLE_CLIENT_ID or "").strip()
+    if not client_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google Sign-In belum dikonfigurasi di server (GOOGLE_CLIENT_ID kosong).",
+        )
+
+    raw_token = (req.id_token or "").strip()
+    if not raw_token:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="ID token Google tidak boleh kosong.",
+        )
+
+    try:
+        id_info = await run_in_threadpool(_verify_google_id_token, raw_token, client_id)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token Google tidak valid atau sudah kedaluwarsa.",
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Gagal memverifikasi token Google. Silakan coba lagi.",
+        )
+
+    google_id = str(id_info.get("sub") or "").strip()
+    email = str(id_info.get("email") or "").strip().lower()
+    email_verified = id_info.get("email_verified") is True
+    name = str(id_info.get("name") or "").strip()
+    picture = str(id_info.get("picture") or "").strip() or None
+    if picture and len(picture) > 255:
+        picture = None
+
+    if not google_id or not email:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Data akun Google tidak lengkap.",
+        )
+
+    if not email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email akun Google belum terverifikasi.",
+        )
+
+    user = db.query(User).filter(User.google_id == google_id).first()
+    if not user:
+        user = db.query(User).filter(func.lower(User.email) == email).first()
+
+    if user:
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Akun Anda sedang nonaktif. Silakan hubungi administrator.",
+            )
+        if user.google_id and user.google_id != google_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email ini sudah tertaut dengan akun Google lain.",
+            )
+
+        updated = False
+        if not user.google_id:
+            user.google_id = google_id
+            updated = True
+        if not user.avatar_url and picture:
+            user.avatar_url = picture
+            updated = True
+        if updated:
+            db.commit()
+            db.refresh(user)
+    else:
+        display_name = (name or email.split("@")[0] or "Pengguna FinChat")[:255]
+        random_password = secrets.token_urlsafe(32)
+        user = User(
+            name=display_name,
+            email=email,
+            password=get_password_hash(random_password),
+            google_id=google_id,
+            role="personal",
+            is_independent=True,
+            is_active=True,
+            avatar_url=picture,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        _initialize_new_user_data(db, user)
 
     token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
 

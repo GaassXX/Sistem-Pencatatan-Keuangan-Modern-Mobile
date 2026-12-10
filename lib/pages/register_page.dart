@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../constants/app_colors.dart';
 import '../services/api_service.dart';
 import '../widgets/auth/auth_widgets.dart';
+import 'home_page.dart';
 import 'login_page.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -19,10 +21,17 @@ class _RegisterPageState extends State<RegisterPage> {
   final confirmPasswordController = TextEditingController();
 
   final _formKey = GlobalKey<FormState>();
+  final GoogleSignIn _googleSignIn = GoogleSignIn(
+    scopes: const ['email', 'profile'],
+    serverClientId: AuthApiService.googleWebClientId,
+  );
 
   bool loading = false;
+  bool googleLoading = false;
   bool obscurePassword = true;
   bool obscureConfirmPassword = true;
+
+  bool get _isBusy => loading || googleLoading;
 
   @override
   void dispose() {
@@ -33,11 +42,12 @@ class _RegisterPageState extends State<RegisterPage> {
     super.dispose();
   }
 
-  void showMessage(String message) {
+  void showMessage(String message, {bool isError = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
+        backgroundColor: isError ? AppColors.expense : null,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
@@ -45,6 +55,7 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   Future<void> register() async {
+    if (_isBusy) return;
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -68,10 +79,62 @@ class _RegisterPageState extends State<RegisterPage> {
         MaterialPageRoute(builder: (_) => const LoginPage()),
       );
     } catch (e) {
-      showMessage(e.toString());
+      showMessage(
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
     } finally {
       if (mounted) {
         setState(() => loading = false);
+      }
+    }
+  }
+
+  Future<void> registerWithGoogle() async {
+    if (_isBusy) return;
+
+    setState(() => googleLoading = true);
+
+    try {
+      final googleUser = await _googleSignIn.signIn();
+      if (googleUser == null) {
+        // User membatalkan popup pemilihan akun Google -> tidak tampilkan error
+        return;
+      }
+
+      final googleAuth = await googleUser.authentication;
+      final idToken = googleAuth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        try {
+          await _googleSignIn.signOut();
+        } catch (_) {}
+        showMessage(
+          'Gagal mendapatkan token autentikasi dari Google. Pastikan Web Client ID dan konfigurasi Google Sign-In sudah benar.',
+          isError: true,
+        );
+        return;
+      }
+
+      await ApiService.loginWithGoogle(idToken);
+
+      if (!mounted) return;
+
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const HomePage()),
+        (route) => false,
+      );
+    } catch (e) {
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+      showMessage(
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => googleLoading = false);
       }
     }
   }
@@ -269,7 +332,16 @@ class _RegisterPageState extends State<RegisterPage> {
                       AuthButton(
                         text: 'Daftar Sekarang',
                         loading: loading,
-                        onPressed: register,
+                        onPressed: _isBusy ? null : register,
+                      ),
+                      const SizedBox(height: 16),
+                      const AuthOrDivider(),
+                      const SizedBox(height: 16),
+                      GoogleAuthButton(
+                        text: 'Daftar dengan Google',
+                        loading: googleLoading,
+                        enabled: !_isBusy,
+                        onPressed: registerWithGoogle,
                       ),
                     ],
                   ),
@@ -286,13 +358,15 @@ class _RegisterPageState extends State<RegisterPage> {
                       style: TextStyle(color: subTextColor, fontSize: 13.5),
                     ),
                     GestureDetector(
-                      onTap: () {
-                        Navigator.pushReplacement(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const LoginPage()),
-                        );
-                      },
+                      onTap: _isBusy
+                          ? null
+                          : () {
+                              Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => const LoginPage()),
+                              );
+                            },
                       child: const Text(
                         'Masuk ke Akun',
                         style: TextStyle(

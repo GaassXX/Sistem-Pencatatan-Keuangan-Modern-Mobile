@@ -27,6 +27,8 @@ try:
                 "ALTER TABLE categories ADD COLUMN is_neutral BOOLEAN DEFAULT 0",
                 "ALTER TABLE categories ADD COLUMN created_by INT NULL DEFAULT 1",
                 "ALTER TABLE saving_deposits ADD COLUMN wallet_id INT NULL",
+                "ALTER TABLE users ADD COLUMN google_id VARCHAR(255) NULL",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_id ON users (google_id)",
             ]:
                 try:
                     conn.execute(text(sqlite_ddl))
@@ -45,6 +47,8 @@ try:
                 "ALTER TABLE users ADD COLUMN avatar_url VARCHAR(255) NULL",
                 "ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT 1",
                 "ALTER TABLE users ADD COLUMN is_independent BOOLEAN DEFAULT 1",
+                "ALTER TABLE users ADD COLUMN google_id VARCHAR(255) NULL",
+                "CREATE UNIQUE INDEX ix_users_google_id ON users (google_id)",
                 "ALTER TABLE saving_deposits ADD COLUMN wallet_id INT NULL",
                 """CREATE TABLE IF NOT EXISTS saving_deposits (
                     id INT AUTO_INCREMENT PRIMARY KEY,

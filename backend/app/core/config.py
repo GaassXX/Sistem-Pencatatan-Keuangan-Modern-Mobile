@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = ""
     MAX_AVATAR_SIZE_MB: int = 2
 
+    # Google Sign-In OAuth 2.0 Web Client ID (format: xxx.apps.googleusercontent.com)
+    GOOGLE_CLIENT_ID: str = ""
+
     @property
     def is_production(self) -> bool:
         return (self.ENVIRONMENT or "").strip().lower() == "production"

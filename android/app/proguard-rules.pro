@@ -55,3 +55,11 @@
 
 # Flutter optional Play Store deferred components
 -dontwarn com.google.android.play.core.**
+
+# google_sign_in & Google Play Services Auth (R8/ProGuard release safety)
+-keep class io.flutter.plugins.googlesignin.** { *; }
+-dontwarn io.flutter.plugins.googlesignin.**
+-keep class com.google.android.gms.auth.** { *; }
+-keep class com.google.android.gms.common.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-dontwarn com.google.android.gms.**
