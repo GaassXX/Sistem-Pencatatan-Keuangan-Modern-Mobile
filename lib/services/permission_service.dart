@@ -66,35 +66,49 @@ class PermissionService {
     return false;
   }
 
-  /// Cek apakah izin notifikasi sudah aktif
+  /// Cek apakah izin notifikasi sudah aktif (aman di Android < 10 & Android 13+)
   static Future<bool> isNotificationGranted() async {
-    return await Permission.notification.isGranted;
+    try {
+      final status = await Permission.notification.status;
+      return status.isGranted || status.isProvisional;
+    } catch (_) {
+      // Pada beberapa perangkat Android lama (< 13), notifikasi aktif secara default
+      return true;
+    }
   }
 
-  /// Request izin notifikasi (Android 13+)
-  static Future<bool> requestNotificationPermission(BuildContext context, {bool showDialogIfDenied = true}) async {
-    PermissionStatus status = await Permission.notification.status;
+  /// Request izin notifikasi (Android 13+ POST_NOTIFICATIONS, aman di Android < 10)
+  static Future<bool> requestNotificationPermission(
+    BuildContext context, {
+    bool showDialogIfDenied = true,
+  }) async {
+    try {
+      PermissionStatus status = await Permission.notification.status;
 
-    if (status.isGranted) {
+      if (status.isGranted || status.isProvisional) {
+        return true;
+      }
+
+      status = await Permission.notification.request();
+
+      if (status.isGranted || status.isProvisional) {
+        return true;
+      }
+
+      if (status.isPermanentlyDenied && showDialogIfDenied && context.mounted) {
+        await showSettingsDialog(
+          context,
+          title: 'Izin Notifikasi Dimatikan',
+          message:
+              'Notifikasi penting seperti pengingat catat harian, jatuh tempo utang, dan peringatan anggaran dimatikan. Aktifkan notifikasi di Pengaturan?',
+        );
+      }
+
+      return false;
+    } catch (_) {
+      // Aman di Android < 10 jika plugin permission tidak membutuhkan runtime POST_NOTIFICATIONS
       return true;
     }
-
-    status = await Permission.notification.request();
-
-    if (status.isGranted) {
-      return true;
-    }
-
-    if (status.isPermanentlyDenied && showDialogIfDenied && context.mounted) {
-      await showSettingsDialog(
-        context,
-        title: 'Izin Notifikasi Dimatikan',
-        message:
-            'Notifikasi penting seperti persetujuan transaksi, pengingat utang jatuh tempo, dan peringatan budget dimatikan. Aktifkan notifikasi di Pengaturan?',
-      );
-    }
-
-    return false;
   }
 
   /// Dialog edukasi untuk mengarahkan pengguna ke Pengaturan Aplikasi

@@ -114,8 +114,9 @@ class GuidePage extends StatelessWidget {
           _GuideAccordionCard(
             icon: Icons.account_balance_wallet_outlined,
             iconColor: AppColors.primaryBrand,
-            title: 'Dompet & Mata Uang',
-            subtitle: 'Pisahkan saldo Tunai, Bank, dan E-Wallet',
+            title: 'Dompet, Transfer & Mata Uang (Opsional)',
+            subtitle:
+                'Pisahkan sumber dana dan sesuaikan saldo riil sesuai kebutuhan Anda',
             isDark: isDark,
             cardColor: cardColor,
             borderColor: borderColor,
@@ -127,10 +128,17 @@ class GuidePage extends StatelessWidget {
                 _BulletList(
                   color: secondaryText,
                   items: const [
-                    'Buka Profil → Sumber Dana / Dompet untuk menambah dompet baru (misal: Tunai, BCA, GoPay, OVO).',
-                    'Setiap transaksi yang dicatat akan otomatis menambah atau mengurangi saldo dompet yang dipilih.',
-                    'Ubah tampilan mata uang di Profil → Mata Uang (Multi-Currency) jika ingin menampilkan nominal dalam mata uang lain.',
+                    'Langsung Pakai atau Kustomisasi (Opsional): Akun Anda sudah dibekali dompet bawaan sehingga dapat langsung digunakan mencatat transaksi. Jika ingin pencatatan lebih terperinci, Anda dapat menambahkan sumber dana lain (Tunai, Bank, E-Wallet) maupun melakukan Penyesuaian Saldo agar selaras dengan kondisi uang riil Anda.',
+                    'Kelola Dompet & Transfer: Buka Profil → Sumber Dana / Dompet (atau menu Dompet di Beranda) untuk menambah dompet baru, menyesuaikan saldo nyata, serta memindahkan dana lewat fitur Transfer Antar Dompet (termasuk pencatatan biaya admin jika ada).',
+                    'Sinkronisasi Saldo Otomatis: Setiap transaksi yang dicatat akan otomatis menambah atau mengurangi saldo pada dompet yang dipilih.',
+                    'Preferensi Mata Uang: Ubah tampilan mata uang di Profil → Mata Uang (Multi-Currency) jika ingin menampilkan nominal dalam format mata uang lain.',
                   ],
+                ),
+                const SizedBox(height: 10),
+                _InfoTipBox(
+                  isDark: isDark,
+                  text:
+                      'FinChat tidak meminta akses mutasi rekening bank secara otomatis—seluruh pencatatan dan penyesuaian saldo berada sepenuhnya di bawah kendali Anda.',
                 ),
               ],
             ),

@@ -4,9 +4,14 @@ import '../constants/app_colors.dart';
 import '../models/user.dart';
 import '../models/wallet.dart';
 import '../services/api_service.dart';
+import '../services/notification_service.dart';
+import '../services/permission_service.dart';
 import '../utils/date_helper.dart';
 import '../widgets/common/offline_banner.dart';
 import '../widgets/home/home_body.dart';
+import '../widgets/notifications/notification_sheet.dart';
+import '../widgets/profile/notification_settings_sheet.dart';
+import 'add_transaction_page.dart';
 import 'chat_bot_page.dart';
 import 'profile_page.dart';
 import 'reports_page.dart';
@@ -82,6 +87,11 @@ class _HomePageState extends State<HomePage> {
         isOffline = false;
         loading = false;
       });
+      final hasTxToday = NotificationService.hasTransactionInListToday(txs);
+      NotificationService.syncDailyTransactionReminder(
+        hasTransactionToday: hasTxToday,
+      );
+      NotificationService.refreshUnreadBadge();
     } catch (e) {
       if (OfflineBanner.isNetworkError(e)) {
         setState(() {
@@ -89,6 +99,7 @@ class _HomePageState extends State<HomePage> {
           error = null;
           loading = false;
         });
+        NotificationService.refreshUnreadBadge();
       } else {
         setState(() {
           error = e.toString().replaceFirst('Exception: ', '');
@@ -106,6 +117,72 @@ class _HomePageState extends State<HomePage> {
 
   void changePage(int index) {
     setState(() => selectedIndex = index);
+  }
+
+  void _showNotificationSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sheetBg = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
+    final primaryText =
+        isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
+    final secondaryText =
+        isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: sheetBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => NotificationSheet(
+        isDarkMode: isDark,
+        primaryText: primaryText,
+        secondaryText: secondaryText,
+        onOpenSettings: _showNotificationSettingsSheet,
+        onOpenAddTransaction: _openAddTransactionFromNotification,
+      ),
+    );
+  }
+
+  Future<void> _openAddTransactionFromNotification() async {
+    final result = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const AddTransactionPage()),
+    );
+    if (result == true && mounted) {
+      await loadData();
+    }
+  }
+
+  Future<void> _showNotificationSettingsSheet() async {
+    final isGranted = await PermissionService.isNotificationGranted();
+    final dailyEnabled = await NotificationService.isDailyReminderEnabled();
+
+    if (!mounted) return;
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sheetBg = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
+    final primaryText =
+        isDark ? AppColors.textDarkPrimary : AppColors.textPrimary;
+    final secondaryText =
+        isDark ? AppColors.textDarkSecondary : AppColors.textSecondary;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: sheetBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => NotificationSettingsSheet(
+        initialGranted: isGranted,
+        initialDailyEnabled: dailyEnabled,
+        isDarkMode: isDark,
+        limeColor: AppColors.accent,
+        primaryText: primaryText,
+        secondaryText: secondaryText,
+      ),
+    );
   }
 
   // ── Build ─────────────────────────────────────────
@@ -259,27 +336,36 @@ class _HomePageState extends State<HomePage> {
             ),
       actions: [
         IconButton(
-          onPressed: () {},
-          icon: Stack(
-            children: [
-              const Icon(Icons.notifications_none_rounded, size: 24),
-              Positioned(
-                right: 2,
-                top: 2,
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF10B981), // Emerald dot
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Theme.of(context).scaffoldBackgroundColor,
-                      width: 1.5,
+          onPressed: _showNotificationSheet,
+          tooltip: 'Pusat Notifikasi',
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          icon: ValueListenableBuilder<bool>(
+            valueListenable: NotificationService.hasUnreadNotifier,
+            builder: (context, hasUnread, _) {
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Icon(Icons.notifications_none_rounded, size: 24),
+                  if (hasUnread)
+                    Positioned(
+                      right: 1,
+                      top: 1,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981), // Emerald dot
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Theme.of(context).scaffoldBackgroundColor,
+                            width: 1.5,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
         Padding(
@@ -289,7 +375,8 @@ class _HomePageState extends State<HomePage> {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => ProfilePage(user: user ?? User(name: 'Pengguna', email: '-')),
+                  builder: (_) =>
+                      ProfilePage(user: user ?? User(name: '', email: '')),
                 ),
               );
             },

@@ -102,3 +102,4 @@ GoogleService-Info.plist
 # Symbolication & Obfuscation
 app.*.symbols
 app.*.map.json
+.agent/

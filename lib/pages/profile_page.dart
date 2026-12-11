@@ -10,8 +10,10 @@ import '../services/currency_service.dart';
 import '../services/notification_service.dart';
 import '../services/permission_service.dart';
 import '../widgets/profile/category_management_sheet.dart';
+import '../widgets/profile/change_password_sheet.dart';
 import '../widgets/profile/change_photo_sheet.dart';
 import '../widgets/profile/currency_picker_sheet.dart';
+import '../widgets/profile/delete_account_sheet.dart';
 import '../widgets/profile/edit_profile_sheet.dart';
 import '../widgets/profile/menu_card.dart';
 import '../widgets/profile/notification_settings_sheet.dart';
@@ -111,7 +113,12 @@ class _ProfilePageState extends State<ProfilePage> {
       backgroundColor: backgroundColor,
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _loadStats,
+          onRefresh: () async {
+            await Future.wait([
+              _loadStats(),
+              _fetchFreshProfile(),
+            ]);
+          },
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 100),
@@ -384,11 +391,26 @@ class _ProfilePageState extends State<ProfilePage> {
         MenuItem(
           icon: Icons.lock_outline_rounded,
           title: 'Ubah Kata Sandi',
-          subtitle: 'Perbarui kata sandi akun Anda',
-          onTap: _editProfile,
+          subtitle: 'Perbarui sandi atau verifikasi via OTP email',
+          onTap: _showChangePasswordSheet,
           softLime: softLime,
           primaryText: primaryText,
           secondaryText: secondaryText,
+        ),
+        const Divider(height: 1, indent: 54),
+        MenuItem(
+          icon: Icons.delete_forever_outlined,
+          title: 'Hapus Akun Permanen',
+          subtitle: 'Hapus akun, data keuangan & cabut email terdaftar',
+          onTap: _showDeleteAccountSheet,
+          softLime: softLime,
+          primaryText: primaryText,
+          secondaryText: secondaryText,
+          iconBgColor: isDarkMode
+              ? AppColors.expense.withOpacity(0.16)
+              : AppColors.expenseLight,
+          iconColor: AppColors.expense,
+          titleColor: AppColors.expense,
         ),
       ],
     );
@@ -437,6 +459,8 @@ class _ProfilePageState extends State<ProfilePage> {
         softLime: softLime,
         primaryText: primaryText,
         secondaryText: secondaryText,
+        onChangePhoto: _pickAndUploadAvatarFromSheet,
+        onDeletePhoto: () => _deleteAvatarAction(showSnackBar: false),
       ),
     );
 
@@ -451,9 +475,59 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  Future<void> _pickAndUploadAvatar(ImageSource source) async {
-    Navigator.pop(context);
-    if (!mounted) return;
+  Future<void> _showChangePasswordSheet() async {
+    final successMessage = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: cardColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => ChangePasswordSheet(
+        userEmail: _currentUser.email,
+        isDarkMode: isDarkMode,
+        softLime: softLime,
+        primaryText: primaryText,
+        secondaryText: secondaryText,
+      ),
+    );
+
+    if (successMessage != null && successMessage.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(successMessage),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    }
+  }
+
+  Future<String?> _pickAndUploadAvatarFromSheet() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: cardColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) => ChangePhotoSheet(
+        hasAvatar: false,
+        primaryText: primaryText,
+        secondaryText: secondaryText,
+        onPickCamera: () => Navigator.pop(sheetCtx, ImageSource.camera),
+        onPickGallery: () => Navigator.pop(sheetCtx, ImageSource.gallery),
+        onDeleteAvatar: () => Navigator.pop(sheetCtx),
+      ),
+    );
+
+    if (source == null || !mounted) return null;
+    return _uploadAvatarFromSource(source, showSnackBar: false);
+  }
+
+  Future<String?> _uploadAvatarFromSource(
+    ImageSource source, {
+    bool showSnackBar = true,
+  }) async {
+    if (!mounted) return null;
     File? tempFile;
     try {
       final bool hasPermission;
@@ -465,7 +539,7 @@ class _ProfilePageState extends State<ProfilePage> {
             await PermissionService.requestPhotosPermission(context);
       }
 
-      if (!hasPermission || !mounted) return;
+      if (!hasPermission || !mounted) return null;
 
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(
@@ -475,63 +549,72 @@ class _ProfilePageState extends State<ProfilePage> {
         imageQuality: ChangePhotoSheet.avatarImageQuality,
       );
 
-      if (pickedFile == null) return;
+      if (pickedFile == null) return null;
       tempFile = File(pickedFile.path);
-      if (!mounted) return;
+      if (!mounted) return null;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Row(
-            children: [
-              SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
+      if (showSnackBar) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
                 ),
-              ),
-              SizedBox(width: 12),
-              Text('Mengunggah foto profil...'),
-            ],
+                SizedBox(width: 12),
+                Text('Mengunggah foto profil...'),
+              ],
+            ),
+            duration: Duration(seconds: 15),
           ),
-          duration: Duration(seconds: 15),
-        ),
-      );
+        );
+      }
 
       final res = await ApiService.uploadAvatar(tempFile);
-      if (!mounted) return;
+      if (!mounted) return null;
 
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      if (showSnackBar) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
 
       if (res['data'] != null && res['data']['avatar_url'] != null) {
+        final newUrl = res['data']['avatar_url']?.toString();
         setState(() {
-          _currentUser = _currentUser.copyWith(
-            avatarUrl: res['data']['avatar_url']?.toString(),
-          );
+          _currentUser = _currentUser.copyWith(avatarUrl: newUrl);
         });
       } else {
         await _fetchFreshProfile();
       }
 
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            res['message']?.toString() ?? 'Foto profil berhasil diperbarui!',
+      if (!mounted) return _currentUser.avatarUrl;
+      if (showSnackBar) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              res['message']?.toString() ?? 'Foto profil berhasil diperbarui!',
+            ),
+            backgroundColor: const Color(0xFF059669),
           ),
-          backgroundColor: const Color(0xFF059669),
-        ),
-      );
+        );
+      }
+      return _currentUser.avatarUrl;
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      if (!mounted) return null;
+      if (showSnackBar) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceAll('Exception:', '').trim()),
           backgroundColor: Colors.red,
         ),
       );
+      return null;
     } finally {
       if (tempFile != null) {
         try {
@@ -543,11 +626,15 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  Future<void> _deleteAvatar() async {
+  Future<void> _pickAndUploadAvatar(ImageSource source) async {
     Navigator.pop(context);
+    await _uploadAvatarFromSource(source, showSnackBar: true);
+  }
+
+  Future<bool> _deleteAvatarAction({bool showSnackBar = true}) async {
     try {
       final res = await ApiService.deleteAvatar();
-      if (!mounted) return;
+      if (!mounted) return false;
 
       if (res['data'] != null && res['data']['avatar_url'] != null) {
         setState(() {
@@ -561,23 +648,32 @@ class _ProfilePageState extends State<ProfilePage> {
         });
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            res['message']?.toString() ?? 'Foto profil berhasil dihapus',
+      if (showSnackBar) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              res['message']?.toString() ?? 'Foto profil berhasil dihapus',
+            ),
+            backgroundColor: const Color(0xFF059669),
           ),
-          backgroundColor: const Color(0xFF059669),
-        ),
-      );
+        );
+      }
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceAll('Exception:', '').trim()),
           backgroundColor: Colors.red,
         ),
       );
+      return false;
     }
+  }
+
+  Future<void> _deleteAvatar() async {
+    Navigator.pop(context);
+    await _deleteAvatarAction(showSnackBar: true);
   }
 
   void _showChangePhoto() {
@@ -688,6 +784,40 @@ class _ProfilePageState extends State<ProfilePage> {
         secondaryText: secondaryText,
       ),
     );
+  }
+
+  Future<void> _showDeleteAccountSheet() async {
+    final deleted = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: cardColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => DeleteAccountSheet(
+        user: _currentUser,
+        isDarkMode: isDarkMode,
+        primaryText: primaryText,
+        secondaryText: secondaryText,
+      ),
+    );
+
+    if (deleted == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Akun dan email terdaftar Anda telah dihapus permanen dari FinChat.',
+          ),
+          backgroundColor: AppColors.expense,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 3),
+        ),
+      );
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginPage()),
+        (route) => false,
+      );
+    }
   }
 
   void _confirmLogout() {

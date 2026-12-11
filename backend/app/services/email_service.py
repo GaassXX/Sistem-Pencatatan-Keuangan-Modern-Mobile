@@ -31,6 +31,16 @@ def _build_otp_email_content(
             "Jika Anda tidak merasa meminta reset password, abaikan email ini. "
             "Password akun Anda tetap aman."
         )
+    elif purpose == "change_email":
+        subject = f"[{settings.SMTP_FROM_NAME}] Kode OTP Perubahan Email"
+        heading = "Konfirmasi Perubahan Email FinChat"
+        intro = (
+            "Kami menerima permintaan untuk mengganti alamat email akun FinChat Anda ke email ini. "
+            "Masukkan kode OTP 6 digit di bawah ini pada aplikasi untuk mengonfirmasi perubahan:"
+        )
+        footer_note = (
+            "Jika Anda tidak merasa meminta perubahan email, silakan abaikan email ini."
+        )
     else:
         subject = f"[{settings.SMTP_FROM_NAME}] Kode Verifikasi Email Anda"
         heading = "Verifikasi Email Akun FinChat"

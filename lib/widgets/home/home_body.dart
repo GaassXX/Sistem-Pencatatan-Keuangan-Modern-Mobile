@@ -58,7 +58,7 @@ class HomeBody extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         children: [
           // ── Greeting Header ──────────────────────────
           Text(
@@ -95,7 +95,7 @@ class HomeBody extends StatelessWidget {
               Expanded(
                 child: QuickAction(
                   icon: Icons.add_rounded,
-                  title: 'Catat\nBaru',
+                  title: 'Catat',
                   bgColor: const Color(0xFFEDE9FE), // Lavender / Light Indigo
                   iconColor: const Color(0xFF6366F1),
                   onTap: () async {
@@ -360,7 +360,7 @@ class HomeBody extends StatelessWidget {
               }).toList(),
             ),
 
-          const SizedBox(height: 24),
+          const SizedBox(height: 84),
         ],
       ),
     );

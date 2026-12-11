@@ -13,13 +13,15 @@ class CategoryApiService {
     required String name,
     required String type,
     String? icon,
+    String? color,
   }) {
     return ApiClient.postJson(
       ApiClient.uri('/categories'),
       {
         'name': name,
         'type': type,
-        if (icon != null) 'icon': icon,
+        if (icon != null && icon.isNotEmpty) 'icon': icon,
+        if (color != null && color.isNotEmpty) 'color': color,
       },
       validStatusCodes: const [200, 201],
       fallbackError: 'Gagal membuat kategori',
@@ -30,12 +32,16 @@ class CategoryApiService {
     int id, {
     required String name,
     required String type,
+    String? icon,
+    String? color,
   }) {
     return ApiClient.putJson(
       ApiClient.uri('/categories/$id'),
       {
         'name': name,
         'type': type,
+        if (icon != null && icon.isNotEmpty) 'icon': icon,
+        if (color != null && color.isNotEmpty) 'color': color,
       },
       fallbackError: 'Gagal memperbarui kategori',
     );

@@ -115,6 +115,33 @@ def preload_ocr_engine_in_background() -> None:
     ).start()
 
 
+def get_ocr_status() -> Dict[str, Any]:
+    """Mengembalikan status kesiapan engine RapidOCR tanpa memicu pemuatan model."""
+    import importlib.util
+
+    installed = importlib.util.find_spec("rapidocr_onnxruntime") is not None
+    ready = _ocr_engine is not None
+    if ready:
+        status_code = "ready"
+        label = "Siap (Termuat di RAM)"
+    elif not installed:
+        status_code = "unavailable"
+        label = "Tidak Terpasang"
+    elif _preload_started:
+        status_code = "loading"
+        label = "Sedang Memuat"
+    else:
+        status_code = "standby"
+        label = "Tersedia (Standby)"
+    return {
+        "ready": ready,
+        "installed": installed,
+        "preload_started": _preload_started,
+        "status": status_code,
+        "label": label,
+    }
+
+
 def _decode_image_to_numpy(image_bytes: bytes):
     """Decode bytes gambar sepenuhnya di memori (tanpa menyimpan ke disk)."""
     try:

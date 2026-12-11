@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../constants/app_colors.dart';
 import '../models/chat_message.dart';
 import '../services/api_service.dart';
+import '../services/notification_service.dart';
 import '../services/permission_service.dart';
 import '../utils/category_helper.dart';
 import '../utils/chat_nominal_parser.dart';
@@ -234,6 +235,14 @@ class _ChatBotPageState extends State<ChatBotPage> {
       final data = res['data'] is Map<String, dynamic>
           ? res['data'] as Map<String, dynamic>
           : null;
+
+      if (data != null &&
+          NotificationService.isTodayDateString(data['date']?.toString())) {
+        NotificationService.syncDailyTransactionReminder(
+          hasTransactionToday: true,
+        );
+        NotificationService.refreshUnreadBadge();
+      }
 
       if (!mounted) return;
       _messages.add(
@@ -468,6 +477,15 @@ class _ChatBotPageState extends State<ChatBotPage> {
       final rawData = res['data'] is Map
           ? Map<String, dynamic>.from(res['data'] as Map)
           : <String, dynamic>{};
+
+      if (NotificationService.isTodayDateString(
+        rawData['date']?.toString() ?? payload.date,
+      )) {
+        NotificationService.syncDailyTransactionReminder(
+          hasTransactionToday: true,
+        );
+        NotificationService.refreshUnreadBadge();
+      }
 
       final savedWalletName =
           rawData['wallet_name']?.toString() ?? payload.walletName ?? 'Dompet';

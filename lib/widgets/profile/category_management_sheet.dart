@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../constants/app_colors.dart';
 import '../../services/api_service.dart';
+import '../../utils/category_helper.dart';
 import 'category_form_dialog.dart';
 
 class CategoryManagementSheet extends StatefulWidget {
@@ -254,59 +255,124 @@ class _CategoryManagementSheetState extends State<CategoryManagementSheet> {
                             itemBuilder: (context, i) {
                               final item = list[i];
                               final name = item['name']?.toString() ?? '-';
+                              final isGlobal = item['is_global'] == true;
+                              final catIcon = categoryIconFromName(
+                                item['icon']?.toString(),
+                                fallbackCategoryName: name,
+                              );
+                              final catColor = categoryColorFromHex(
+                                item['color']?.toString(),
+                                fallbackCategoryName: name,
+                              );
                               return Container(
                                 margin: const EdgeInsets.only(bottom: 8),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 14,
-                                  vertical: 8,
+                                  vertical: 10,
                                 ),
                                 decoration: BoxDecoration(
                                   color: widget.isDarkMode
                                       ? AppColors.surfaceDarkHigh
                                       : const Color(0xFFF8FAFC),
                                   borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: widget.isDarkMode
+                                        ? AppColors.borderDark
+                                        : AppColors.borderLight,
+                                  ),
                                 ),
                                 child: Row(
                                   children: [
-                                    Icon(
-                                      selectedTab == 0
-                                          ? Icons.arrow_circle_down_rounded
-                                          : Icons.arrow_circle_up_rounded,
-                                      color: selectedTab == 0
-                                          ? Colors.redAccent
-                                          : Colors.green,
-                                      size: 22,
+                                    Container(
+                                      width: 40,
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: catColor.withOpacity(
+                                          widget.isDarkMode ? 0.22 : 0.14,
+                                        ),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Icon(
+                                        catIcon,
+                                        color: catColor,
+                                        size: 21,
+                                      ),
                                     ),
                                     const SizedBox(width: 12),
                                     Expanded(
-                                      child: Text(
-                                        name,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w700,
-                                          color: widget.primaryText,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            name,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: widget.primaryText,
+                                            ),
+                                          ),
+                                          if (isGlobal) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              'Kategori Bawaan FinChat',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w500,
+                                                color: widget.secondaryText,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    if (isGlobal)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
                                         ),
+                                        decoration: BoxDecoration(
+                                          color: widget.isDarkMode
+                                              ? AppColors.primaryBrand
+                                                  .withOpacity(0.22)
+                                              : AppColors.brandBlueLight,
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                        ),
+                                        child: Text(
+                                          'Bawaan',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: widget.isDarkMode
+                                                ? const Color(0xFFA5B4FC)
+                                                : AppColors.primaryBrand,
+                                          ),
+                                        ),
+                                      )
+                                    else ...[
+                                      IconButton(
+                                        onPressed: () =>
+                                            _openCategoryForm(item),
+                                        icon: const Icon(
+                                          Icons.edit_outlined,
+                                          size: 20,
+                                          color: AppColors.primaryBrand,
+                                        ),
+                                        tooltip: 'Edit Kategori',
                                       ),
-                                    ),
-                                    IconButton(
-                                      onPressed: () => _openCategoryForm(item),
-                                      icon: const Icon(
-                                        Icons.edit_outlined,
-                                        size: 20,
-                                        color: Color(0xFF2563EB),
+                                      IconButton(
+                                        onPressed: () =>
+                                            _confirmDeleteCategory(item),
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 20,
+                                          color: AppColors.expense,
+                                        ),
+                                        tooltip: 'Hapus Kategori',
                                       ),
-                                      tooltip: 'Edit Kategori',
-                                    ),
-                                    IconButton(
-                                      onPressed: () =>
-                                          _confirmDeleteCategory(item),
-                                      icon: const Icon(
-                                        Icons.delete_outline_rounded,
-                                        size: 20,
-                                        color: Colors.redAccent,
-                                      ),
-                                      tooltip: 'Hapus Kategori',
-                                    ),
+                                    ],
                                   ],
                                 ),
                               );

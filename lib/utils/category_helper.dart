@@ -26,6 +26,117 @@ String categoryName(dynamic item) {
   return value;
 }
 
+IconData categoryIconFromName(
+  String? iconName, {
+  String? fallbackCategoryName,
+}) {
+  switch (iconName?.trim().toLowerCase()) {
+    case 'category':
+      return Icons.category_rounded;
+    case 'restaurant':
+      return Icons.restaurant_rounded;
+    case 'directions_car':
+      return Icons.directions_car_rounded;
+    case 'shopping_cart':
+      return Icons.shopping_cart_rounded;
+    case 'receipt':
+      return Icons.receipt_rounded;
+    case 'receipt_long':
+      return Icons.receipt_long_rounded;
+    case 'school':
+      return Icons.school_rounded;
+    case 'movie':
+      return Icons.movie_rounded;
+    case 'medical_services':
+      return Icons.medical_services_rounded;
+    case 'payments':
+    case 'cash':
+      return Icons.payments_rounded;
+    case 'trending_up':
+      return Icons.trending_up_rounded;
+    case 'card_giftcard':
+      return Icons.card_giftcard_rounded;
+    case 'home':
+      return Icons.home_rounded;
+    case 'volunteer_activism':
+      return Icons.volunteer_activism_rounded;
+    case 'more_horiz':
+      return Icons.more_horiz_rounded;
+    case 'tune':
+      return Icons.tune_rounded;
+    case 'assignment_turned_in':
+      return Icons.assignment_turned_in_rounded;
+    case 'call_received':
+      return Icons.call_received_rounded;
+    case 'local_cafe':
+      return Icons.local_cafe_rounded;
+    case 'local_gas_station':
+      return Icons.local_gas_station_rounded;
+    case 'shopping_bag':
+      return Icons.shopping_bag_rounded;
+    case 'health_and_safety':
+      return Icons.health_and_safety_rounded;
+    case 'account_balance_wallet':
+      return Icons.account_balance_wallet_rounded;
+    case 'star':
+      return Icons.star_rounded;
+    case 'sync_alt':
+      return Icons.sync_alt_rounded;
+    default:
+      if (fallbackCategoryName != null && fallbackCategoryName.isNotEmpty) {
+        return categoryIcon(fallbackCategoryName);
+      }
+      return Icons.category_rounded;
+  }
+}
+
+Color categoryColorFromHex(
+  String? hexColor, {
+  String? fallbackCategoryName,
+}) {
+  final raw = hexColor?.trim() ?? '';
+  if (raw.isNotEmpty) {
+    final cleaned = raw.replaceFirst('#', '');
+    if (cleaned.length == 6 || cleaned.length == 8) {
+      final value = int.tryParse(
+        cleaned.length == 6 ? 'FF$cleaned' : cleaned,
+        radix: 16,
+      );
+      if (value != null) {
+        return Color(value);
+      }
+    }
+  }
+  if (fallbackCategoryName != null && fallbackCategoryName.isNotEmpty) {
+    return categoryColor(fallbackCategoryName);
+  }
+  return const Color(0xFF4F46E5);
+}
+
+IconData categoryIconForItem(dynamic item) {
+  if (item is Map) {
+    final catMap = item['category'] is Map ? item['category'] as Map : null;
+    final iconName = item['category_icon']?.toString() ??
+        catMap?['icon']?.toString() ??
+        item['icon']?.toString();
+    final name = categoryName(item);
+    return categoryIconFromName(iconName, fallbackCategoryName: name);
+  }
+  return categoryIcon(item?.toString() ?? '');
+}
+
+Color categoryColorForItem(dynamic item) {
+  if (item is Map) {
+    final catMap = item['category'] is Map ? item['category'] as Map : null;
+    final hex = item['category_color']?.toString() ??
+        catMap?['color']?.toString() ??
+        item['color']?.toString();
+    final name = categoryName(item);
+    return categoryColorFromHex(hex, fallbackCategoryName: name);
+  }
+  return categoryColor(item?.toString() ?? '');
+}
+
 IconData categoryIcon(String category) {
   final v = category.toLowerCase();
   if (v.contains('makan') || v.contains('food') || v.contains('kuliner')) return Icons.restaurant_outlined;

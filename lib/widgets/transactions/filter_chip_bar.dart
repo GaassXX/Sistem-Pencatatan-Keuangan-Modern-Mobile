@@ -83,6 +83,7 @@ class FilterChipBar extends StatelessWidget {
     final hasCategory = selectedCategory != null && selectedCategory!.isNotEmpty;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 0, 24, 0),
       child: Row(
         children: [
           for (int i = 0; i < types.length; i++) ...[

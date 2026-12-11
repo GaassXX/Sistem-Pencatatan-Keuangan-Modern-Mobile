@@ -36,7 +36,8 @@ class TransactionCard extends StatelessWidget {
         item['source'] == 'chat' ||
         item['input_method'] == 'chat';
 
-    final color = categoryColor(cat);
+    final color = categoryColorForItem(item);
+    final catIcon = categoryIconForItem(item);
     final bgIcon = isDark ? const Color(0xFF0F172A) : color.withOpacity(0.10);
     const incomeColor = Color(0xFF10B981);
     const expenseColor = Color(0xFFEF4444);
@@ -91,7 +92,7 @@ class TransactionCard extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(13),
                                 ),
                                 child: Icon(
-                                  categoryIcon(cat),
+                                  catIcon,
                                   size: 21,
                                   color: color,
                                 ),

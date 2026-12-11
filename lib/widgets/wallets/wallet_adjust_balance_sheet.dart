@@ -46,9 +46,13 @@ class _WalletAdjustBalanceSheetState extends State<WalletAdjustBalanceSheet> {
   }
 
   Future<void> _submit() async {
+    final clean = _realBalanceController.text.replaceAll('.', '').trim();
+    final targetBalance = double.tryParse(clean) ?? _realValue.value;
+    _realValue.value = targetBalance;
+
     _isSubmitting.value = true;
     try {
-      await ApiService.adjustWalletBalance(widget.wallet.id, _realValue.value);
+      await ApiService.adjustWalletBalance(widget.wallet.id, targetBalance);
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {

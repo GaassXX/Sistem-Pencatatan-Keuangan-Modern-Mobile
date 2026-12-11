@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 import '../models/wallet.dart';
 import '../services/api_service.dart';
+import '../services/notification_service.dart';
+import '../utils/category_helper.dart';
 import '../utils/format_helper.dart';
 import '../utils/input_formatters.dart';
 
@@ -292,6 +294,12 @@ class _AddTransactionPageState extends State<AddTransactionPage>
           walletId: _selectedWalletId,
           date: _formatApiDate(_selectedDate),
         );
+        if (NotificationService.isTodayDate(_selectedDate)) {
+          NotificationService.syncDailyTransactionReminder(
+            hasTransactionToday: true,
+          );
+          NotificationService.refreshUnreadBadge();
+        }
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -772,14 +780,43 @@ class _AddTransactionPageState extends State<AddTransactionPage>
           ),
           borderRadius: BorderRadius.circular(14),
           items: _categories.map<DropdownMenuItem<int>>((cat) {
+            final name = cat['name']?.toString() ?? '-';
+            final iconData = categoryIconFromName(
+              cat['icon']?.toString(),
+              fallbackCategoryName: name,
+            );
+            final iconColor = categoryColorFromHex(
+              cat['color']?.toString(),
+              fallbackCategoryName: name,
+            );
             return DropdownMenuItem<int>(
               value: cat['id'],
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  cat['name'].toString(),
-                  style: TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w600, color: textColor),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: iconColor.withOpacity(isDark ? 0.22 : 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(iconData, size: 16, color: iconColor),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        name,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             );

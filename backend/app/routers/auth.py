@@ -3,9 +3,9 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, UploadFile, File, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
@@ -21,7 +21,19 @@ from app.core.security import (
     verify_password, get_password_hash, create_access_token, get_current_user,
     revoke_token, security_bearer
 )
-from app.models.models import EmailOTP, User, Wallet
+from app.models.models import (
+    Budget,
+    Category,
+    Debt,
+    EmailOTP,
+    Expense,
+    Income,
+    Saving,
+    SavingDeposit,
+    User,
+    Wallet,
+    WalletTransfer,
+)
 from app.routers.categories import seed_categories_if_empty
 from app.schemas.schemas import (
     LoginRequest,
@@ -32,6 +44,9 @@ from app.schemas.schemas import (
     ForgotPasswordRequest,
     ResetPasswordRequest,
     ProfileUpdateRequest,
+    RequestEmailChangeRequest,
+    ChangePasswordRequest,
+    DeleteAccountRequest,
     ApiResponse,
     UserOut,
 )
@@ -52,6 +67,16 @@ _OTP_MAX_FAILED_ATTEMPTS = 5
 
 def _generate_otp_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def _is_valid_email(email: str) -> bool:
+    if not email or len(email) > 255 or " " in email:
+        return False
+    parts = email.split("@")
+    if len(parts) != 2:
+        return False
+    local, domain = parts
+    return bool(local) and "." in domain and not domain.startswith(".") and not domain.endswith(".")
 
 
 def _check_otp_cooldown(db: Session, email: str, purpose: str) -> None:
@@ -207,6 +232,7 @@ def serialize_user(user: User) -> dict:
         "is_active": user.is_active,
         "is_verified": bool(user.is_verified) if user.is_verified is not None else True,
         "is_independent": user.is_independent,
+        "has_google": bool(user.google_id),
         "parent_id": user.parent_id,
         "avatar_url": user.avatar_url,
         "telegram_chat_id": user.telegram_chat_id,
@@ -635,27 +661,146 @@ def get_profile(current_user: User = Depends(get_current_user)):
         "data": serialize_user(current_user)
     }
 
+@router.post("/me/request-email-change")
+async def request_email_change(
+    req: RequestEmailChangeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    new_email = (req.new_email or "").strip().lower()
+    current_email = (current_user.email or "").strip().lower()
+
+    if not _is_valid_email(new_email):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Format alamat email baru tidak valid.",
+        )
+
+    if new_email == current_email:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Email baru sama dengan alamat email Anda saat ini.",
+        )
+
+    existing = (
+        db.query(User)
+        .filter(func.lower(User.email) == new_email, User.id != current_user.id)
+        .first()
+    )
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Alamat email sudah digunakan oleh akun lain.",
+        )
+
+    _check_otp_cooldown(db, new_email, "change_email")
+    otp = _create_email_otp(db, new_email, "change_email")
+    await send_otp_email(new_email, otp.code, "change_email", user_name=current_user.name)
+
+    return {
+        "success": True,
+        "message": "Kode OTP 6 digit telah dikirim ke email baru Anda.",
+        "data": {
+            "email": new_email,
+            "cooldown_seconds": _OTP_COOLDOWN_SECONDS,
+            "expires_in_minutes": max(1, int(settings.OTP_EXPIRE_MINUTES or 10)),
+        },
+    }
+
+
+@router.post("/change-password")
+def change_password(
+    req: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (req.current_password or "") or not verify_password(req.current_password, current_user.password):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Kata sandi lama tidak sesuai.",
+        )
+
+    if len(req.new_password or "") < 6:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Kata sandi baru minimal 6 karakter.",
+        )
+
+    if req.new_password_confirmation is not None and req.new_password != req.new_password_confirmation:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Konfirmasi kata sandi baru tidak cocok.",
+        )
+
+    current_user.password = get_password_hash(req.new_password)
+    db.commit()
+
+    return {
+        "success": True,
+        "message": "Kata sandi berhasil diperbarui.",
+        "data": None,
+    }
+
+
 @router.put("/me")
 def update_profile(
-    req: ProfileUpdateRequest, 
+    req: ProfileUpdateRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if req.name:
-        current_user.name = req.name
-    if req.email and req.email != current_user.email:
-        existing = db.query(User).filter(User.email == req.email).first()
-        if existing:
-            raise HTTPException(status_code=422, detail="Email sudah digunakan user lain")
-        current_user.email = req.email
-    
+    if req.name is not None:
+        name_clean = req.name.strip()
+        if not name_clean:
+            raise HTTPException(status_code=422, detail="Nama lengkap wajib diisi.")
+        current_user.name = name_clean
+
+    if req.email is not None:
+        email_norm = req.email.strip().lower()
+        current_email_norm = (current_user.email or "").strip().lower()
+        if not email_norm:
+            raise HTTPException(status_code=422, detail="Alamat email wajib diisi.")
+        if email_norm != current_email_norm:
+            if not _is_valid_email(email_norm):
+                raise HTTPException(status_code=422, detail="Format alamat email tidak valid.")
+            existing = (
+                db.query(User)
+                .filter(func.lower(User.email) == email_norm, User.id != current_user.id)
+                .first()
+            )
+            if existing:
+                raise HTTPException(status_code=422, detail="Email sudah digunakan user lain.")
+
+            if not (req.email_otp or "").strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail="Masukkan kode OTP 6 digit yang dikirim ke email baru untuk mengganti email.",
+                )
+
+            client_ip = get_client_ip(request)
+            otp_key = f"otp:change_email:{client_ip}:{current_user.id}:{email_norm}"
+            otp_verify_rate_limiter.check(otp_key, action_label="percobaan verifikasi OTP ganti email")
+
+            try:
+                otp = _get_valid_otp(db, email_norm, "change_email", req.email_otp or "")
+            except HTTPException:
+                otp_verify_rate_limiter.record(otp_key)
+                raise
+
+            otp_verify_rate_limiter.reset(otp_key)
+            otp.is_used = True
+            current_user.email = email_norm
+            current_user.is_verified = True
+
     if req.new_password:
         if not req.current_password or not verify_password(req.current_password, current_user.password):
-            raise HTTPException(status_code=422, detail="Password lama salah")
-        if req.new_password_confirmation and req.new_password != req.new_password_confirmation:
-            raise HTTPException(status_code=422, detail="Konfirmasi password baru tidak cocok")
+            raise HTTPException(status_code=422, detail="Kata sandi lama tidak sesuai.")
+        if len(req.new_password) < 6:
+            raise HTTPException(status_code=422, detail="Kata sandi baru minimal 6 karakter.")
+        if req.new_password_confirmation is not None and req.new_password != req.new_password_confirmation:
+            raise HTTPException(status_code=422, detail="Konfirmasi kata sandi baru tidak cocok.")
         current_user.password = get_password_hash(req.new_password)
-    
+
     db.commit()
     db.refresh(current_user)
 
@@ -771,6 +916,127 @@ def delete_avatar(
         "success": True,
         "message": "Avatar berhasil dihapus",
     }
+
+@router.delete("/me")
+def delete_account(
+    req: Optional[DeleteAccountRequest] = Body(default=None),
+    current_user: User = Depends(get_current_user),
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+    db: Session = Depends(get_db),
+):
+    """
+    Hapus akun pengguna secara permanen beserta seluruh data keuangan pribadi,
+    file avatar, token OTP, serta mencabut alamat email dari daftar pengguna
+    sehingga email tersebut tidak lagi terdaftar di sistem FinChat.
+    """
+    if (current_user.role or "").strip().lower() == "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Akun Administrator tidak dapat dihapus melalui aplikasi mobile.",
+        )
+
+    payload = req or DeleteAccountRequest(confirm_text="")
+    confirm_norm = (payload.confirm_text or "").strip().upper()
+    if confirm_norm != "HAPUS":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Ketik HAPUS untuk mengonfirmasi penghapusan akun secara permanen.",
+        )
+
+    # Pengguna non-Google wajib memverifikasi kata sandi akun untuk mencegah penghapusan tidak sah
+    if not current_user.google_id:
+        raw_password = payload.password or ""
+        if not raw_password or not verify_password(raw_password, current_user.password):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Kata sandi tidak sesuai. Masukkan kata sandi akun Anda untuk menghapus akun.",
+            )
+
+    user_id = current_user.id
+    user_email = (current_user.email or "").strip().lower()
+    old_avatar_url = current_user.avatar_url
+
+    wallet_ids = [
+        wid for (wid,) in db.query(Wallet.id).filter(Wallet.user_id == user_id).all()
+    ]
+    saving_ids = [
+        sid for (sid,) in db.query(Saving.id).filter(Saving.user_id == user_id).all()
+    ]
+
+    # Hapus data relasional secara berurutan agar bebas konflik foreign key (SQLite & MySQL)
+    if saving_ids:
+        db.query(SavingDeposit).filter(
+            or_(
+                SavingDeposit.user_id == user_id,
+                SavingDeposit.saving_id.in_(saving_ids),
+            )
+        ).delete(synchronize_session=False)
+    else:
+        db.query(SavingDeposit).filter(SavingDeposit.user_id == user_id).delete(
+            synchronize_session=False
+        )
+
+    db.query(Saving).filter(Saving.user_id == user_id).delete(synchronize_session=False)
+
+    # Lepaskan referensi approved_by jika ada transaksi akun lain yang pernah disetujui user ini
+    db.query(Income).filter(Income.approved_by == user_id).update(
+        {"approved_by": None}, synchronize_session=False
+    )
+    db.query(Expense).filter(Expense.approved_by == user_id).update(
+        {"approved_by": None}, synchronize_session=False
+    )
+
+    db.query(Income).filter(Income.user_id == user_id).delete(synchronize_session=False)
+    db.query(Expense).filter(Expense.user_id == user_id).delete(synchronize_session=False)
+    db.query(Budget).filter(Budget.user_id == user_id).delete(synchronize_session=False)
+    db.query(Debt).filter(Debt.user_id == user_id).delete(synchronize_session=False)
+
+    if wallet_ids:
+        db.query(WalletTransfer).filter(
+            or_(
+                WalletTransfer.user_id == user_id,
+                WalletTransfer.from_wallet_id.in_(wallet_ids),
+                WalletTransfer.to_wallet_id.in_(wallet_ids),
+            )
+        ).delete(synchronize_session=False)
+    else:
+        db.query(WalletTransfer).filter(WalletTransfer.user_id == user_id).delete(
+            synchronize_session=False
+        )
+
+    db.query(Wallet).filter(Wallet.user_id == user_id).delete(synchronize_session=False)
+
+    # Hapus kategori pribadi buatan user saja; kategori global (created_by IS NULL) tetap utuh
+    db.query(Category).filter(Category.created_by == user_id).delete(
+        synchronize_session=False
+    )
+
+    # Lepaskan relasi parent_id jika ada
+    db.query(User).filter(User.parent_id == user_id).update(
+        {"parent_id": None}, synchronize_session=False
+    )
+
+    # Hapus seluruh jejak OTP untuk email tersebut
+    if user_email:
+        db.query(EmailOTP).filter(func.lower(EmailOTP.email) == user_email).delete(
+            synchronize_session=False
+        )
+
+    # Hapus baris akun user secara permanen (mencabut email & google_id dari daftar)
+    db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+    db.commit()
+
+    # Hapus file avatar fisik di disk & cabut JWT aktif
+    _remove_avatar_file(old_avatar_url)
+    if auth and auth.credentials:
+        revoke_token(auth.credentials)
+
+    return {
+        "success": True,
+        "message": "Akun beserta seluruh data dan alamat email Anda telah dihapus permanen dari FinChat.",
+        "data": None,
+    }
+
 
 @router.post("/logout")
 def logout(

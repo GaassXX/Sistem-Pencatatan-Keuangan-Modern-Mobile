@@ -87,12 +87,26 @@ class ApiService {
   static Future<Map<String, dynamic>> updateProfile({
     required String name,
     required String email,
-    String? password,
+    String? emailOtp,
   }) =>
       AuthApiService.updateProfile(
         name: name,
         email: email,
-        password: password,
+        emailOtp: emailOtp,
+      );
+
+  static Future<Map<String, dynamic>> requestEmailChangeOtp(String newEmail) =>
+      AuthApiService.requestEmailChangeOtp(newEmail);
+
+  static Future<Map<String, dynamic>> changePassword({
+    required String currentPassword,
+    required String newPassword,
+    required String newPasswordConfirmation,
+  }) =>
+      AuthApiService.changePassword(
+        currentPassword: currentPassword,
+        newPassword: newPassword,
+        newPasswordConfirmation: newPasswordConfirmation,
       );
 
   static String getFullAvatarUrl(String? avatarUrl) =>
@@ -103,6 +117,15 @@ class ApiService {
 
   static Future<Map<String, dynamic>> deleteAvatar() =>
       AuthApiService.deleteAvatar();
+
+  static Future<Map<String, dynamic>> deleteAccount({
+    String? password,
+    required String confirmText,
+  }) =>
+      AuthApiService.deleteAccount(
+        password: password,
+        confirmText: confirmText,
+      );
 
   static Future<void> logout() => AuthApiService.logout();
 
@@ -187,15 +210,29 @@ class ApiService {
     required String name,
     required String type,
     String? icon,
+    String? color,
   }) =>
-      CategoryApiService.createCategory(name: name, type: type, icon: icon);
+      CategoryApiService.createCategory(
+        name: name,
+        type: type,
+        icon: icon,
+        color: color,
+      );
 
   static Future<Map<String, dynamic>> updateCategory(
     int id, {
     required String name,
     required String type,
+    String? icon,
+    String? color,
   }) =>
-      CategoryApiService.updateCategory(id, name: name, type: type);
+      CategoryApiService.updateCategory(
+        id,
+        name: name,
+        type: type,
+        icon: icon,
+        color: color,
+      );
 
   static Future<void> deleteCategory(int id) =>
       CategoryApiService.deleteCategory(id);
@@ -382,9 +419,10 @@ class ApiService {
 
   static Future<Map<String, dynamic>> adjustWalletBalance(
     int id,
-    double realBalance,
-  ) =>
-      WalletApiService.adjustWalletBalance(id, realBalance);
+    double newBalance, {
+    String? notes,
+  }) =>
+      WalletApiService.adjustWalletBalance(id, newBalance, notes: notes);
 
   static Future<Map<String, dynamic>> getWalletTransactions(int id) =>
       WalletApiService.getWalletTransactions(id);

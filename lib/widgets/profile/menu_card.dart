@@ -41,6 +41,9 @@ class MenuItem extends StatelessWidget {
   final Color softLime;
   final Color primaryText;
   final Color secondaryText;
+  final Color? iconBgColor;
+  final Color? iconColor;
+  final Color? titleColor;
 
   const MenuItem({
     super.key,
@@ -51,12 +54,18 @@ class MenuItem extends StatelessWidget {
     required this.softLime,
     required this.primaryText,
     required this.secondaryText,
+    this.iconBgColor,
+    this.iconColor,
+    this.titleColor,
   });
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final iconColor = isDark ? const Color(0xFFA5B4FC) : AppColors.primaryBrand;
+    final resolvedIconColor =
+        iconColor ?? (isDark ? const Color(0xFFA5B4FC) : AppColors.primaryBrand);
+    final resolvedBgColor = iconBgColor ?? softLime;
+    final resolvedTitleColor = titleColor ?? primaryText;
 
     return InkWell(
       onTap: onTap,
@@ -69,10 +78,10 @@ class MenuItem extends StatelessWidget {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: softLime,
+                color: resolvedBgColor,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(icon, color: iconColor, size: 20),
+              child: Icon(icon, color: resolvedIconColor, size: 20),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -84,7 +93,7 @@ class MenuItem extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
-                      color: primaryText,
+                      color: resolvedTitleColor,
                     ),
                   ),
                   const SizedBox(height: 3),

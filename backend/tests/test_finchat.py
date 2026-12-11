@@ -1,6 +1,6 @@
 import pytest
 import time
-from datetime import date
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from app.main import app
@@ -454,4 +454,339 @@ def test_11_default_categories_self_heal_when_inactive():
     restored = next((c for c in cats if c["name"] == "Makanan & Minuman"), None)
     assert restored is not None
     assert restored["is_active"] is True
+
+
+def test_12_profile_email_change_otp_and_change_password():
+    email_orig = f"profile_test_{time.time_ns()}@example.com"
+    email_new = f"profile_new_{time.time_ns()}@example.com"
+    token = _register_and_verify_user(email_orig, TEST_PASSWORD, name="Profile Tester")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Ganti nama saja (email sama) tidak butuh OTP
+    res_name = client.put("/api/auth/me", headers=headers, json={
+        "name": "Profile Tester Baru",
+        "email": email_orig,
+    })
+    assert res_name.status_code == 200
+    assert res_name.json()["data"]["name"] == "Profile Tester Baru"
+    assert res_name.json()["data"]["email"] == email_orig
+
+    # 2. Ganti email tanpa OTP harus ditolak 422
+    res_no_otp = client.put("/api/auth/me", headers=headers, json={
+        "name": "Profile Tester Baru",
+        "email": email_new,
+    })
+    assert res_no_otp.status_code == 422
+
+    # 3. Minta OTP ganti email ke email baru
+    req_otp = client.post("/api/auth/me/request-email-change", headers=headers, json={
+        "new_email": email_new,
+    })
+    assert req_otp.status_code == 200
+    assert req_otp.json()["data"]["cooldown_seconds"] == 60
+
+    # Ambil OTP terbaru dari DB
+    db = SessionLocal()
+    try:
+        otp_row = (
+            db.query(EmailOTP)
+            .filter(EmailOTP.email == email_new, EmailOTP.purpose == "change_email", EmailOTP.is_used == False)
+            .order_by(EmailOTP.id.desc())
+            .first()
+        )
+        assert otp_row is not None
+        otp_code = otp_row.code
+    finally:
+        db.close()
+
+    # 4. Konfirmasi perubahan email dengan OTP 6 digit
+    res_email = client.put("/api/auth/me", headers=headers, json={
+        "name": "Profile Verified",
+        "email": email_new,
+        "email_otp": otp_code,
+    })
+    assert res_email.status_code == 200
+    assert res_email.json()["data"]["email"] == email_new
+    assert res_email.json()["data"]["is_verified"] is True
+
+    # 5. Ubah kata sandi Mode 1 (sandi lama salah -> 422, benar -> 200)
+    res_wrong = client.post("/api/auth/change-password", headers=headers, json={
+        "current_password": "salah_password",
+        "new_password": "newpass123",
+        "new_password_confirmation": "newpass123",
+    })
+    assert res_wrong.status_code == 422
+
+    res_change = client.post("/api/auth/change-password", headers=headers, json={
+        "current_password": TEST_PASSWORD,
+        "new_password": "newpass123",
+        "new_password_confirmation": "newpass123",
+    })
+    assert res_change.status_code == 200
+
+    # Login dengan email baru + password baru harus sukses
+    login_new = client.post("/api/auth/login", json={
+        "email": email_new,
+        "password": "newpass123",
+    })
+    assert login_new.status_code == 200
+
+    # 6. Ubah kata sandi Mode 2 (OTP forgot-password -> reset-password)
+    res_forgot = client.post("/api/auth/forgot-password", json={"email": email_new})
+    assert res_forgot.status_code == 200
+
+    db = SessionLocal()
+    try:
+        reset_otp = (
+            db.query(EmailOTP)
+            .filter(EmailOTP.email == email_new, EmailOTP.purpose == "reset_password", EmailOTP.is_used == False)
+            .order_by(EmailOTP.id.desc())
+            .first()
+        )
+        assert reset_otp is not None
+        reset_code = reset_otp.code
+    finally:
+        db.close()
+
+    res_reset = client.post("/api/auth/reset-password", json={
+        "email": email_new,
+        "code": reset_code,
+        "new_password": "otpnewpass456",
+    })
+    assert res_reset.status_code == 200
+
+    login_after_reset = client.post("/api/auth/login", json={
+        "email": email_new,
+        "password": "otpnewpass456",
+    })
+    assert login_after_reset.status_code == 200
+
+
+def test_13_delete_account_permanently_and_release_email():
+    """
+    Pengujian penghapusan akun permanen (DELETE /api/auth/me):
+    - Menolak jika confirm_text bukan HAPUS (422) atau kata sandi salah (422).
+    - Menghapus akun, transaksi, dompet, transfer, tabungan, utang, anggaran,
+      kategori pribadi, OTP, serta file avatar; mencabut token JWT; dan membebaskan
+      email agar dapat digunakan mendaftar ulang.
+    - Mendukung penghapusan akun Google (tanpa password) & menolak penghapusan akun admin (403).
+    """
+    from app.core.config import settings
+    from app.core.security import create_access_token, get_password_hash
+    from app.models.models import (
+        Budget,
+        Category,
+        Debt,
+        Expense,
+        Income,
+        Saving,
+        SavingDeposit,
+        Wallet,
+        WalletTransfer,
+    )
+
+    ts = time.time_ns()
+    email = f"delete_me_{ts}@example.com"
+    raw_password = "DeletePass123!"
+    avatar_name = f"user_del_test_{ts}.png"
+    avatar_dir = settings.avatar_upload_dir
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    avatar_path = avatar_dir / avatar_name
+    avatar_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+
+    # Buat user lengkap beserta seluruh entitas relasional
+    db = SessionLocal()
+    try:
+        user = User(
+            name="User Akan Dihapus",
+            email=email,
+            password=get_password_hash(raw_password),
+            role="personal",
+            is_active=True,
+            is_verified=True,
+            is_independent=True,
+            avatar_url=f"/uploads/avatars/{avatar_name}",
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        uid = user.id
+
+        w1 = Wallet(user_id=uid, name="Tunai Hapus", type="cash", initial_balance=50000)
+        w2 = Wallet(user_id=uid, name="Bank Hapus", type="bank", initial_balance=100000)
+        db.add_all([w1, w2])
+        db.commit()
+        db.refresh(w1)
+        db.refresh(w2)
+
+        private_cat = Category(name=f"PrivCat_{ts}", type="expense", created_by=uid, is_active=True)
+        db.add(private_cat)
+        db.commit()
+        db.refresh(private_cat)
+
+        debt = Debt(user_id=uid, type="debt", person_name="Budi", amount=20000, status="unpaid")
+        saving = Saving(user_id=uid, name="Dana Darurat", target_amount=500000, current_amount=50000)
+        db.add_all([debt, saving])
+        db.commit()
+        db.refresh(debt)
+        db.refresh(saving)
+
+        db.add_all([
+            SavingDeposit(saving_id=saving.id, user_id=uid, wallet_id=w1.id, amount=50000),
+            Income(user_id=uid, category_id=private_cat.id, wallet_id=w1.id, debt_id=debt.id, amount=10000, description="Inc"),
+            Expense(user_id=uid, category_id=private_cat.id, wallet_id=w1.id, debt_id=debt.id, amount=5000, description="Exp"),
+            Budget(user_id=uid, category_id=private_cat.id, limit_amount=200000, period="monthly"),
+            WalletTransfer(user_id=uid, from_wallet_id=w1.id, to_wallet_id=w2.id, amount=10000),
+            EmailOTP(email=email, code="123456", purpose="register_verify", expires_at=datetime.utcnow() + timedelta(minutes=10)),
+        ])
+        db.commit()
+        global_cat_count_before = db.query(Category).filter(Category.created_by.is_(None)).count()
+    finally:
+        db.close()
+
+    token = create_access_token({"sub": str(uid), "email": email, "role": "personal"})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Confirm text salah -> 422
+    bad_confirm = client.request("DELETE", "/api/auth/me", headers=headers, json={
+        "password": raw_password,
+        "confirm_text": "BATAL",
+    })
+    assert bad_confirm.status_code == 422
+
+    # 2. Password salah -> 422
+    bad_pwd = client.request("DELETE", "/api/auth/me", headers=headers, json={
+        "password": "WrongPassword99!",
+        "confirm_text": "HAPUS",
+    })
+    assert bad_pwd.status_code == 422
+
+    # 3. Valid delete -> 200
+    ok_del = client.request("DELETE", "/api/auth/me", headers=headers, json={
+        "password": raw_password,
+        "confirm_text": "HAPUS",
+    })
+    assert ok_del.status_code == 200, ok_del.text
+    assert ok_del.json()["success"] is True
+
+    # 4. Token lama langsung ditolak (401)
+    me_after = client.get("/api/auth/me", headers=headers)
+    assert me_after.status_code == 401
+
+    # 5. Login dengan email lama gagal (401)
+    login_after = client.post("/api/auth/login", json={"email": email, "password": raw_password})
+    assert login_after.status_code == 401
+
+    # 6. Verifikasi DB bersih total & file avatar terhapus & kategori global tetap utuh
+    assert not avatar_path.exists()
+    db = SessionLocal()
+    try:
+        assert db.query(User).filter(User.id == uid).first() is None
+        assert db.query(User).filter(User.email == email).first() is None
+        assert db.query(Wallet).filter(Wallet.user_id == uid).count() == 0
+        assert db.query(WalletTransfer).filter(WalletTransfer.user_id == uid).count() == 0
+        assert db.query(Income).filter(Income.user_id == uid).count() == 0
+        assert db.query(Expense).filter(Expense.user_id == uid).count() == 0
+        assert db.query(Budget).filter(Budget.user_id == uid).count() == 0
+        assert db.query(Debt).filter(Debt.user_id == uid).count() == 0
+        assert db.query(Saving).filter(Saving.user_id == uid).count() == 0
+        assert db.query(SavingDeposit).filter(SavingDeposit.user_id == uid).count() == 0
+        assert db.query(Category).filter(Category.created_by == uid).count() == 0
+        assert db.query(EmailOTP).filter(EmailOTP.email == email).count() == 0
+        assert db.query(Category).filter(Category.created_by.is_(None)).count() == global_cat_count_before
+    finally:
+        db.close()
+
+    # 7. Email yang sudah dicabut bisa dipakai mendaftar ulang secara normal
+    from app.core.rate_limit import register_rate_limiter
+    register_rate_limiter.reset("register:ip:testclient")
+    with patch("app.routers.auth.send_otp_email", new_callable=AsyncMock, return_value=True):
+        rereg = client.post("/api/auth/register", json={
+            "name": "User Daftar Ulang",
+            "email": email,
+            "password": raw_password,
+            "password_confirmation": raw_password,
+        })
+    assert rereg.status_code == 201, rereg.text
+    register_rate_limiter.reset("register:ip:testclient")
+    # Bersihkan user hasil daftar ulang
+    db = SessionLocal()
+    try:
+        rereg_user = db.query(User).filter(User.email == email).first()
+        if rereg_user:
+            db.query(Wallet).filter(Wallet.user_id == rereg_user.id).delete(synchronize_session=False)
+            db.query(EmailOTP).filter(EmailOTP.email == email).delete(synchronize_session=False)
+            db.delete(rereg_user)
+            db.commit()
+    finally:
+        db.close()
+
+    # 8. Akun Google bisa dihapus dengan confirm_text="HAPUS" tanpa password
+    google_email = f"delete_google_{ts}@example.com"
+    db = SessionLocal()
+    try:
+        g_user = User(
+            name="Google User",
+            email=google_email,
+            password=get_password_hash("random_secret_xyz"),
+            google_id=f"google_sub_{ts}",
+            role="personal",
+            is_active=True,
+            is_verified=True,
+            is_independent=True,
+        )
+        db.add(g_user)
+        db.commit()
+        db.refresh(g_user)
+        g_uid = g_user.id
+    finally:
+        db.close()
+
+    g_token = create_access_token({"sub": str(g_uid), "email": google_email, "role": "personal"})
+    g_headers = {"Authorization": f"Bearer {g_token}"}
+    me_g = client.get("/api/auth/me", headers=g_headers)
+    assert me_g.status_code == 200
+    assert me_g.json()["data"]["has_google"] is True
+
+    g_del = client.request("DELETE", "/api/auth/me", headers=g_headers, json={"confirm_text": "HAPUS"})
+    assert g_del.status_code == 200, g_del.text
+
+    # 9. Akun admin ditolak menghapus diri lewat endpoint mobile (403)
+    adm_email = f"admin_nodel_{ts}@example.com"
+    db = SessionLocal()
+    try:
+        a_user = User(
+            name="Admin Guard",
+            email=adm_email,
+            password=get_password_hash("AdminPass123!"),
+            role="admin",
+            is_active=True,
+            is_verified=True,
+            is_independent=True,
+        )
+        db.add(a_user)
+        db.commit()
+        db.refresh(a_user)
+        a_uid = a_user.id
+    finally:
+        db.close()
+
+    try:
+        a_token = create_access_token({"sub": str(a_uid), "email": adm_email, "role": "admin"})
+        a_del = client.request(
+            "DELETE",
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {a_token}"},
+            json={"password": "AdminPass123!", "confirm_text": "HAPUS"},
+        )
+        assert a_del.status_code == 403
+    finally:
+        db = SessionLocal()
+        try:
+            db.query(User).filter(User.id == a_uid).delete(synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
+
+
 

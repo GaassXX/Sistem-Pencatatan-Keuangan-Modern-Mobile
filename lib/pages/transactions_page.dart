@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
 import '../services/api_service.dart';
+import '../services/notification_service.dart';
 import '../utils/category_helper.dart';
 import '../utils/date_helper.dart';
 import '../widgets/common/offline_banner.dart';
@@ -121,6 +122,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
         _isOffline = false;
         _loading = false;
       });
+      final hasTxToday = NotificationService.hasTransactionInListToday(data);
+      NotificationService.syncDailyTransactionReminder(
+        hasTransactionToday: hasTxToday,
+      );
     } catch (e) {
       if (!mounted) return;
       if (OfflineBanner.isNetworkError(e)) {
@@ -826,7 +831,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
 
           // 5. Filter Chips (Semua / Pengeluaran / Pemasukan / Kategori)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            padding: const EdgeInsets.only(bottom: 10),
             sliver: SliverToBoxAdapter(
               child: ValueListenableBuilder<_TxFilterState>(
                 valueListenable: _filterNotifier,

@@ -98,11 +98,15 @@ class WalletApiService {
 
   static Future<Map<String, dynamic>> adjustWalletBalance(
     int id,
-    double realBalance,
-  ) {
+    double newBalance, {
+    String? notes,
+  }) {
     return ApiClient.postJson(
       ApiClient.uri('/wallets/$id/adjust'),
-      {'real_balance': realBalance},
+      {
+        'new_balance': newBalance,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      },
       validStatusCodes: const [200],
       fallbackError: 'Gagal menyesuaikan saldo',
     );

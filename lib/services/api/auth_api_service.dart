@@ -247,13 +247,13 @@ class AuthApiService {
   static Future<Map<String, dynamic>> updateProfile({
     required String name,
     required String email,
-    String? password,
+    String? emailOtp,
   }) {
     final payload = <String, dynamic>{
-      'name': name,
-      'email': email,
-      if (password != null && password.trim().isNotEmpty)
-        'password': password.trim(),
+      'name': name.trim(),
+      'email': email.trim(),
+      if (emailOtp != null && emailOtp.trim().isNotEmpty)
+        'email_otp': emailOtp.trim(),
     };
 
     return ApiClient.putJson(
@@ -261,6 +261,36 @@ class AuthApiService {
       payload,
       parseValidationErrors: true,
       fallbackError: 'Gagal memperbarui profil',
+    );
+  }
+
+  static Future<Map<String, dynamic>> requestEmailChangeOtp(String newEmail) {
+    return ApiClient.postJson(
+      ApiClient.uri('/auth/me/request-email-change'),
+      {
+        'new_email': newEmail.trim(),
+      },
+      withAuth: true,
+      validStatusCodes: const [200],
+      fallbackError: 'Gagal mengirim kode OTP ke email baru',
+    );
+  }
+
+  static Future<Map<String, dynamic>> changePassword({
+    required String currentPassword,
+    required String newPassword,
+    required String newPasswordConfirmation,
+  }) {
+    return ApiClient.postJson(
+      ApiClient.uri('/auth/change-password'),
+      {
+        'current_password': currentPassword,
+        'new_password': newPassword,
+        'new_password_confirmation': newPasswordConfirmation,
+      },
+      withAuth: true,
+      validStatusCodes: const [200],
+      fallbackError: 'Gagal mengubah kata sandi',
     );
   }
 
@@ -288,6 +318,32 @@ class AuthApiService {
       ApiClient.uri('/auth/me/avatar'),
       fallbackError: 'Gagal menghapus foto profil',
     );
+  }
+
+  static Future<Map<String, dynamic>> deleteAccount({
+    String? password,
+    required String confirmText,
+  }) async {
+    final res = await ApiClient.deleteJson(
+      ApiClient.uri('/auth/me'),
+      payload: {
+        'confirm_text': confirmText.trim(),
+        if (password != null && password.isNotEmpty) 'password': password,
+      },
+      fallbackError: 'Gagal menghapus akun',
+    );
+
+    try {
+      final googleSignIn = GoogleSignIn();
+      await googleSignIn.disconnect();
+      await googleSignIn.signOut();
+    } catch (_) {
+      try {
+        await GoogleSignIn().signOut();
+      } catch (_) {}
+    }
+    await ApiClient.clearToken();
+    return res;
   }
 
   static Future<void> logout() async {

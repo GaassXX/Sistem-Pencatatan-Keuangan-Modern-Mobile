@@ -9,6 +9,8 @@ _ENV_FILE = _BACKEND_DIR / ".env"
 class Settings(BaseSettings):
     APP_NAME: str = "FinChat API - Laporan Keuangan"
     APP_VERSION: str = "1.0.0"
+    MIN_ANDROID_VERSION: str = "Android 6.0+ (API 23)"
+    APK_DOWNLOAD_URL: str = ""
 
     # DATABASE — wajib diisi via .env; default SQLite aman untuk development lokal
     DATABASE_URL: str = "sqlite:///./dompetkuu.db"
@@ -41,6 +43,10 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "FinChat"
     OTP_EXPIRE_MINUTES: int = 10
 
+    # Akun Admin Default untuk Web Admin Maintenance (dibuat saat startup jika belum ada)
+    ADMIN_EMAIL: str = "infodompetkuu@gmail.com"
+    ADMIN_PASSWORD: str = "AdminFinChat123!"
+
     @property
     def is_production(self) -> bool:
         return (self.ENVIRONMENT or "").strip().lower() == "production"
@@ -65,6 +71,10 @@ class Settings(BaseSettings):
     @property
     def avatar_upload_dir(self) -> Path:
         return self.resolved_upload_dir / "avatars"
+
+    @property
+    def apk_downloads_dir(self) -> Path:
+        return (_BACKEND_DIR / "app" / "static" / "downloads").resolve()
 
     @property
     def max_avatar_size_bytes(self) -> int:

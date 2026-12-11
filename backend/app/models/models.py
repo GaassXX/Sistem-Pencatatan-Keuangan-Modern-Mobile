@@ -77,7 +77,7 @@ class Category(Base):
     color = Column(String(30), nullable=True)
     is_active = Column(Boolean, default=True)
     is_neutral = Column(Boolean, default=False)
-    created_by = Column(Integer, nullable=True, default=1) # Kompatibilitas dengan skema Laravel
+    created_by = Column(Integer, nullable=True, default=None) # NULL = kategori global/sistem; integer = milik user tertentu
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

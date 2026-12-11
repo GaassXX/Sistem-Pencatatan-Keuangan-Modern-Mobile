@@ -43,9 +43,22 @@ class ResetPasswordRequest(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
+    email_otp: Optional[str] = None
     current_password: Optional[str] = None
     new_password: Optional[str] = None
     new_password_confirmation: Optional[str] = None
+
+class RequestEmailChangeRequest(BaseModel):
+    new_email: str
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+    new_password_confirmation: Optional[str] = None
+
+class DeleteAccountRequest(BaseModel):
+    password: Optional[str] = None
+    confirm_text: str = "HAPUS"
 
 class UserOut(BaseModel):
     id: int

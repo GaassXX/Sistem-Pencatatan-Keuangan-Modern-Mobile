@@ -184,11 +184,13 @@ class ApiClient {
   static Future<Map<String, dynamic>> deleteJson(
     Uri targetUri, {
     bool withAuth = true,
+    Map<String, dynamic>? payload,
     String fallbackError = 'Gagal menghapus data',
   }) async {
     final response = await http.delete(
       targetUri,
-      headers: headers(withAuth: withAuth),
+      headers: headers(withAuth: withAuth, jsonContent: payload != null),
+      body: payload != null ? jsonEncode(payload) : null,
     );
     final body = decodeBody(response.body);
 

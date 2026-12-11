@@ -29,8 +29,11 @@ class ProfileCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = user.name.isNotEmpty ? user.name : 'Pengguna';
-    final email = user.email.isNotEmpty ? user.email : '-';
+    final trimmedName = user.name.trim();
+    final name =
+        (trimmedName.isNotEmpty && trimmedName != '-') ? trimmedName : 'Pengguna';
+    final trimmedEmail = user.email.trim();
+    final hasEmail = trimmedEmail.isNotEmpty && trimmedEmail != '-';
     final roleName = (user.role != null && user.role!.isNotEmpty)
         ? user.role!
         : 'Personal';
@@ -132,16 +135,18 @@ class ProfileCard extends StatelessWidget {
                         color: primaryText,
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      email,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: secondaryText,
+                    if (hasEmail) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        trimmedEmail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: secondaryText,
+                        ),
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 8),
                     // Role Badge
                     Container(
