@@ -136,6 +136,9 @@ class ApiService {
   static Future<Map<String, dynamic>> getDashboardChart() =>
       DashboardApiService.getDashboardChart();
 
+  static Future<Map<String, dynamic>> fetchDashboardViaGraphql() =>
+      DashboardApiService.fetchDashboardViaGraphql();
+
   // ── Transactions ──────────────────────────────────────────
   static Future<bool> hasTransactionToday() =>
       TransactionApiService.hasTransactionToday();

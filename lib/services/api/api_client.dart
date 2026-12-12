@@ -71,6 +71,10 @@ class ApiClient {
     return base.replace(queryParameters: queryParameters);
   }
 
+  static Uri graphqlUri() {
+    return Uri.parse(baseUrl).resolve('/graphql');
+  }
+
   static Map<String, String> headers({
     bool withAuth = true,
     bool jsonContent = false,
@@ -155,6 +159,42 @@ class ApiClient {
       fallbackError,
       parseValidationErrors: parseValidationErrors,
     );
+  }
+
+  static Future<Map<String, dynamic>> postGraphql(
+    String query, {
+    Map<String, dynamic>? variables,
+    bool withAuth = true,
+    Duration? timeout,
+    String fallbackError = 'Permintaan GraphQL gagal',
+  }) async {
+    final payload = <String, dynamic>{
+      'query': query,
+      if (variables != null) 'variables': variables,
+    };
+    final futureResponse = http.post(
+      graphqlUri(),
+      headers: headers(withAuth: withAuth, jsonContent: true),
+      body: jsonEncode(payload),
+    );
+    final response = timeout != null
+        ? await futureResponse.timeout(timeout)
+        : await futureResponse;
+    final body = decodeBody(response.body);
+
+    final rawErrors = body['errors'];
+    if (rawErrors is List && rawErrors.isNotEmpty) {
+      final firstError = rawErrors.first;
+      if (firstError is Map && firstError['message'] != null) {
+        throw Exception(firstError['message'].toString());
+      }
+      throw Exception(fallbackError);
+    }
+
+    if (response.statusCode == 200 && body['data'] is Map) {
+      return Map<String, dynamic>.from(body['data'] as Map);
+    }
+    throwResponseError(body, fallbackError);
   }
 
   static Future<Map<String, dynamic>> putJson(

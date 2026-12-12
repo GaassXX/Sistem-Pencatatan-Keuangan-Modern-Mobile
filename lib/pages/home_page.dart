@@ -56,32 +56,61 @@ class _HomePageState extends State<HomePage> {
         profileResponse['data'] ?? {},
       );
 
-      final dashboardResponse = await ApiService.getDashboardStats();
+      final dashboardResponse = await ApiService.fetchDashboardViaGraphql();
+      final isGraphqlSource = dashboardResponse['source'] == 'graphql';
+      final extractedDashboard = Map<String, dynamic>.from(
+        _extractDashboard(dashboardResponse),
+      );
 
       List<dynamic> txs = [];
-      try {
-        txs = await ApiService.getTransactions();
-        txs.sort((a, b) {
-          final dateA = parseDateTime(a['created_at'], a['date']);
-          final dateB = parseDateTime(b['created_at'], b['date']);
-          return dateB.compareTo(dateA);
-        });
-      } catch (_) {}
-
       List<Wallet> loadedWallets = [];
-      try {
-        final walletRes = await ApiService.getWallets();
-        final rawWallets = walletRes['wallets'] as List? ?? [];
-        for (var item in rawWallets) {
-          if (item is Map<String, dynamic>) {
-            loadedWallets.add(Wallet.fromJson(item));
+
+      if (isGraphqlSource) {
+        final gqlTxs = extractedDashboard['recent_transactions'];
+        if (gqlTxs is List) {
+          txs = List<dynamic>.from(gqlTxs);
+        }
+        final gqlWallets = extractedDashboard['wallets'];
+        if (gqlWallets is List) {
+          for (final item in gqlWallets) {
+            if (item is Map<String, dynamic>) {
+              loadedWallets.add(Wallet.fromJson(item));
+            }
           }
         }
-      } catch (_) {}
+        // Lengkapi category_breakdown dari REST stats agar grafik kategori tetap tampil
+        try {
+          final restStats = await ApiService.getDashboardStats();
+          final restData = _extractDashboard(restStats);
+          if (restData['category_breakdown'] != null) {
+            extractedDashboard['category_breakdown'] =
+                restData['category_breakdown'];
+          }
+        } catch (_) {}
+      } else {
+        try {
+          txs = await ApiService.getTransactions();
+          txs.sort((a, b) {
+            final dateA = parseDateTime(a['created_at'], a['date']);
+            final dateB = parseDateTime(b['created_at'], b['date']);
+            return dateB.compareTo(dateA);
+          });
+        } catch (_) {}
+
+        try {
+          final walletRes = await ApiService.getWallets();
+          final rawWallets = walletRes['wallets'] as List? ?? [];
+          for (var item in rawWallets) {
+            if (item is Map<String, dynamic>) {
+              loadedWallets.add(Wallet.fromJson(item));
+            }
+          }
+        } catch (_) {}
+      }
 
       setState(() {
         user = User.fromJson(profileData);
-        dashboard = _extractDashboard(dashboardResponse);
+        dashboard = extractedDashboard;
         recentTransactions = txs.take(5).toList();
         wallets = loadedWallets;
         isOffline = false;
