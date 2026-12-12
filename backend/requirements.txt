@@ -18,3 +18,4 @@ Pillow>=10.0.0
 numpy>=1.26.0
 google-auth>=2.29.0
 requests>=2.31.0
+strawberry-graphql[fastapi]>=0.235.0

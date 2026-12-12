@@ -12,14 +12,16 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.core.config import settings
-from app.core.database import Base, engine, SessionLocal
+from app.core.database import Base, engine, SessionLocal, get_db
 from app.routers.categories import seed_categories_if_empty
 from app.routers.admin import seed_default_admin
 from app.routers import (
     auth, admin, dashboard, categories, wallets, 
     transactions, debts, savings, budgets, chatbot, reports
 )
+from app.graphql.schema import graphql_router
 from app.services.receipt_ocr_service import preload_ocr_engine_in_background
+from app.services.system_monitor import get_maintenance_state, record_server_error
 
 # Inisialisasi tabel database dengan aman (Koeksistensi dengan Laravel)
 try:
@@ -176,6 +178,12 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 async def generic_exception_handler(request: Request, exc: Exception):
     import traceback
     traceback.print_exc()
+    record_server_error(
+        source="API",
+        endpoint=f"{request.method} {request.url.path}",
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        message=f"{type(exc).__name__}: {exc}",
+    )
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
@@ -184,6 +192,73 @@ async def generic_exception_handler(request: Request, exc: Exception):
             "data": None
         }
     )
+
+
+_MAINTENANCE_BLOCKED_PREFIXES = (
+    "/api/transactions",
+    "/api/wallets",
+    "/api/budgets",
+    "/api/savings",
+    "/api/debts",
+    "/api/reports",
+    "/api/chat-bot",
+    "/api/chatbot",
+    "/api/dashboard",
+    "/api/categories",
+    "/api/auth/register",
+    "/api/auth/google",
+)
+
+
+def _is_maintenance_blocked_path(path: str) -> bool:
+    for prefix in _MAINTENANCE_BLOCKED_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return True
+    return False
+
+
+def _is_maintenance_blocked_request(method: str, path: str) -> bool:
+    if method == "OPTIONS":
+        return False
+    if method == "POST" and (path == "/graphql" or path.startswith("/graphql/")):
+        return True
+    return _is_maintenance_blocked_path(path)
+
+
+@app.middleware("http")
+async def maintenance_mode_middleware(request: Request, call_next):
+    if _is_maintenance_blocked_request(request.method, request.url.path):
+        db_provider = app.dependency_overrides.get(get_db, get_db)
+        db_gen = db_provider()
+        try:
+            db = next(db_gen)
+            state = get_maintenance_state(db)
+        except Exception:
+            state = {"maintenance_mode": False}
+        finally:
+            try:
+                next(db_gen)
+            except StopIteration:
+                pass
+            except Exception:
+                pass
+
+        if state.get("maintenance_mode"):
+            msg = state.get(
+                "maintenance_message",
+                "Sistem FinChat sedang dalam pemeliharaan berkala. Silakan coba beberapa saat lagi.",
+            )
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "success": False,
+                    "detail": msg,
+                    "message": msg,
+                    "data": {"maintenance_mode": True},
+                },
+            )
+
+    return await call_next(request)
 
 # Setup CORS aman untuk mobile & web (ketat di production, fleksibel di development)
 app.add_middleware(
@@ -218,6 +293,7 @@ app.include_router(budgets.router)
 app.include_router(chatbot.router)
 app.include_router(chatbot.alias_router)
 app.include_router(reports.router)
+app.include_router(graphql_router, prefix="/graphql")
 
 LANDING_HTML_PATH = STATIC_DIR / "index.html"
 ADMIN_HTML_PATH = STATIC_DIR / "admin.html"
