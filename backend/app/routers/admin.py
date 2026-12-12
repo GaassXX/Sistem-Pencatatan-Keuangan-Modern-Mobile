@@ -9,7 +9,16 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_access_token, get_current_admin_user, get_password_hash
-from app.models.models import Budget, Category, EmailOTP, Expense, Income, User, Wallet
+from app.models.models import (
+    AdminAuditLog,
+    Budget,
+    Category,
+    EmailOTP,
+    Expense,
+    Income,
+    User,
+    Wallet,
+)
 from app.routers.auth import (
     _OTP_COOLDOWN_SECONDS,
     _check_otp_cooldown,
@@ -20,6 +29,12 @@ from app.routers.auth import (
 from app.routers.categories import DEFAULT_CATEGORY_NAMES, seed_categories_if_empty
 from app.services.email_service import send_otp_email
 from app.services.receipt_ocr_service import get_ocr_status
+from app.services.system_monitor import (
+    get_maintenance_state,
+    get_server_error_logs,
+    record_admin_log,
+    set_maintenance_state,
+)
 
 router = APIRouter(
     prefix="/api/admin",
@@ -67,6 +82,11 @@ class AdminEmailChangeRequest(BaseModel):
 class AdminEmailChangeConfirm(BaseModel):
     new_email: str
     code: str
+
+
+class AdminSettingsUpdate(BaseModel):
+    maintenance_mode: Optional[bool] = None
+    maintenance_message: Optional[str] = None
 
 
 LEGACY_DEFAULT_ADMIN_EMAIL = "admin@finchat.local"
@@ -291,6 +311,7 @@ def get_admin_overview(
 
     upload_dir_size_kb = round(avatar_storage["upload_dir_size_bytes"] / 1024, 2)
     orphan_avatars_size_kb = round(avatar_storage["orphan_size_bytes"] / 1024, 2)
+    maintenance_state = get_maintenance_state(db)
 
     return {
         "success": True,
@@ -308,6 +329,7 @@ def get_admin_overview(
             },
             "system": {
                 "database_status": database_status,
+                "maintenance_mode": bool(maintenance_state["maintenance_mode"]),
                 "ocr_ready": bool(ocr_status["ready"]),
                 "ocr_installed": bool(ocr_status["installed"]),
                 "ocr_status": ocr_status["status"],
@@ -394,6 +416,7 @@ def update_user_status(
                 detail="Admin tidak dapat menurunkan role akunnya sendiri",
             )
 
+    changes = []
     if req.role is not None:
         clean_role = req.role.strip().lower()
         if clean_role not in ALLOWED_USER_ROLES:
@@ -402,14 +425,25 @@ def update_user_status(
                 detail="Role pengguna tidak valid",
             )
         user.role = clean_role
+        changes.append(f"role={clean_role}")
 
     if req.is_active is not None:
         user.is_active = req.is_active
+        changes.append(f"is_active={req.is_active}")
     if req.is_verified is not None:
         user.is_verified = req.is_verified
+        changes.append(f"is_verified={req.is_verified}")
 
     db.commit()
     db.refresh(user)
+
+    record_admin_log(
+        db,
+        current_admin.email,
+        "UPDATE_USER_STATUS",
+        target=f"{user.email} (ID #{user.id})",
+        detail=", ".join(changes) if changes else "Status diperbarui",
+    )
 
     return {
         "success": True,
@@ -447,6 +481,7 @@ def list_admin_categories(
 @router.post("/categories", status_code=status.HTTP_201_CREATED)
 def create_admin_category(
     req: AdminCategoryCreate,
+    current_admin: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):
     seed_categories_if_empty(db)
@@ -492,6 +527,14 @@ def create_admin_category(
     db.commit()
     db.refresh(cat)
 
+    record_admin_log(
+        db,
+        current_admin.email,
+        "CREATE_CATEGORY",
+        target=cat.name,
+        detail=f"Tipe={cat.type}, ikon={cat.icon}, warna={cat.color}",
+    )
+
     return {
         "success": True,
         "message": f"Kategori global '{cat.name}' berhasil ditambahkan",
@@ -503,6 +546,7 @@ def create_admin_category(
 def update_admin_category(
     category_id: int,
     req: AdminCategoryUpdate,
+    current_admin: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):
     seed_categories_if_empty(db)
@@ -572,6 +616,14 @@ def update_admin_category(
     db.commit()
     db.refresh(cat)
 
+    record_admin_log(
+        db,
+        current_admin.email,
+        "UPDATE_CATEGORY",
+        target=f"{cat.name} (ID #{cat.id})",
+        detail=f"Tipe={cat.type}, ikon={cat.icon}, warna={cat.color}",
+    )
+
     return {
         "success": True,
         "message": f"Kategori global '{cat.name}' berhasil diperbarui",
@@ -582,6 +634,7 @@ def update_admin_category(
 @router.delete("/categories/{category_id}")
 def delete_admin_category(
     category_id: int,
+    current_admin: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):
     seed_categories_if_empty(db)
@@ -618,8 +671,17 @@ def delete_admin_category(
         )
 
     cat_name = cat.name
+    cat_type = cat.type
     db.delete(cat)
     db.commit()
+
+    record_admin_log(
+        db,
+        current_admin.email,
+        "DELETE_CATEGORY",
+        target=f"{cat_name} (ID #{category_id})",
+        detail=f"Kategori global tipe {cat_type} dihapus",
+    )
 
     return {
         "success": True,
@@ -630,6 +692,7 @@ def delete_admin_category(
 @router.post("/maintenance/cleanup")
 def run_system_cleanup(
     req: Optional[AdminMaintenanceCleanupRequest] = Body(default=None),
+    current_admin: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):
     options = req or AdminMaintenanceCleanupRequest()
@@ -679,9 +742,18 @@ def run_system_cleanup(
     if options.clean_orphan_files:
         parts.append(f"{deleted_orphan_files} file avatar sampah ({freed_kb} KB)")
 
+    summary_text = " dan ".join(parts)
+    record_admin_log(
+        db,
+        current_admin.email,
+        "CLEANUP_SYSTEM",
+        target="Server Maintenance",
+        detail=f"Membersihkan {summary_text}",
+    )
+
     return {
         "success": True,
-        "message": f"Pembersihan selesai: {' dan '.join(parts)} berhasil dibersihkan",
+        "message": f"Pembersihan selesai: {summary_text} berhasil dibersihkan",
         "data": {
             "deleted_otps": deleted_otps,
             "deleted_orphan_files": deleted_orphan_files,
@@ -713,6 +785,14 @@ def update_admin_profile(
     current_admin.name = clean_name
     db.commit()
     db.refresh(current_admin)
+
+    record_admin_log(
+        db,
+        current_admin.email,
+        "UPDATE_PROFILE",
+        target=current_admin.email,
+        detail=f"Nama admin diperbarui menjadi '{clean_name}'",
+    )
 
     return {
         "success": True,
@@ -793,10 +873,19 @@ def confirm_admin_email_change(
     otp = _get_valid_otp(db, new_email, "change_email", req.code)
     otp.is_used = True
 
+    old_email = current_admin.email
     current_admin.email = new_email
     current_admin.is_verified = True
     db.commit()
     db.refresh(current_admin)
+
+    record_admin_log(
+        db,
+        current_admin.email,
+        "CHANGE_EMAIL",
+        target=current_admin.email,
+        detail=f"Email admin diubah dari {old_email} ke {current_admin.email}",
+    )
 
     refreshed_token = create_access_token(
         {
@@ -813,4 +902,94 @@ def confirm_admin_email_change(
             **_serialize_admin_user(current_admin),
             "token": refreshed_token,
         },
+    }
+
+
+@router.get("/logs")
+def get_admin_logs(
+    limit: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(AdminAuditLog)
+        .order_by(AdminAuditLog.created_at.desc(), AdminAuditLog.id.desc())
+        .limit(limit)
+        .all()
+    )
+    audit_logs = [
+        {
+            "id": row.id,
+            "admin_email": row.admin_email,
+            "action": row.action,
+            "target": row.target or "-",
+            "detail": row.detail or "-",
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]
+    error_logs = get_server_error_logs(limit=limit)
+
+    return {
+        "success": True,
+        "data": {
+            "audit_logs": audit_logs,
+            "error_logs": error_logs,
+        },
+    }
+
+
+@router.get("/settings")
+def get_admin_settings(db: Session = Depends(get_db)):
+    state = get_maintenance_state(db)
+    return {
+        "success": True,
+        "data": state,
+    }
+
+
+@router.patch("/settings")
+def update_admin_settings(
+    req: AdminSettingsUpdate,
+    current_admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    if req.maintenance_mode is None and req.maintenance_message is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Minimal satu pengaturan (maintenance_mode atau maintenance_message) wajib diisi.",
+        )
+
+    prev = get_maintenance_state(db)
+    updated = set_maintenance_state(
+        db,
+        maintenance_mode=req.maintenance_mode,
+        maintenance_message=req.maintenance_message,
+    )
+
+    status_label = (
+        "Mode Pemeliharaan DIAKTIFKAN"
+        if updated["maintenance_mode"]
+        else "Mode Pemeliharaan DINONAKTIFKAN (Normal Operasional)"
+    )
+    if req.maintenance_mode is None:
+        detail_text = f"Pesan pemeliharaan diperbarui: {updated['maintenance_message']}"
+    else:
+        detail_text = f"{status_label}. Pesan: {updated['maintenance_message']}"
+
+    record_admin_log(
+        db,
+        current_admin.email,
+        "TOGGLE_MAINTENANCE",
+        target="maintenance_mode",
+        detail=detail_text,
+    )
+
+    return {
+        "success": True,
+        "message": (
+            f"Pengaturan layanan diperbarui: {status_label}."
+            if prev["maintenance_mode"] != updated["maintenance_mode"]
+            else "Pengaturan mode pemeliharaan berhasil disimpan."
+        ),
+        "data": updated,
     }

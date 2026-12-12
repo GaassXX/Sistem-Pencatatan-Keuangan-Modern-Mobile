@@ -415,7 +415,35 @@
           ></span>
         </button>
 
-        <!-- Menu 4: Profil & Keamanan Admin -->
+        <!-- Menu 4: Log & Kontrol Layanan -->
+        <button
+          type="button"
+          @click="switchTab('logs')"
+          :class="activeTab === 'logs'
+            ? 'bg-brand-50 dark:bg-brand-500/15 text-brand-600 dark:text-brand-300 font-semibold'
+            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white font-medium'"
+          class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition"
+        >
+          <span class="flex items-center gap-3">
+            <svg class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+            </svg>
+            <span>Log &amp; Kontrol Layanan</span>
+          </span>
+          <span
+            x-show="serviceSettings.maintenance_mode"
+            class="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300"
+          >
+            Maint
+          </span>
+          <span
+            x-show="!serviceSettings.maintenance_mode && errorLogs.length > 0"
+            class="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 tabular-nums"
+            x-text="errorLogs.length"
+          ></span>
+        </button>
+
+        <!-- Menu 5: Profil & Keamanan Admin -->
         <button
           type="button"
           @click="switchTab('profile')"
@@ -1381,7 +1409,230 @@
         </section>
 
         <!-- ===================================================== -->
-        <!-- MENU 4: PROFIL & KEAMANAN ADMIN                       -->
+        <!-- MENU 4: LOG & KONTROL LAYANAN                         -->
+        <!-- ===================================================== -->
+        <section x-show="activeTab === 'logs'" x-transition.opacity class="space-y-6">
+
+          <!-- Kartu Kontrol Mode Pemeliharaan (Maintenance Mode) -->
+          <div class="rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] p-5 sm:p-6 shadow-sm space-y-5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0] dark:border-[#334155]">
+              <div class="flex items-start gap-3.5">
+                <div
+                  class="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                  :class="serviceSettings.maintenance_mode
+                    ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                    : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'"
+                >
+                  <span class="material-icons text-[22px]" x-text="serviceSettings.maintenance_mode ? 'engineering' : 'verified_user'"></span>
+                </div>
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="font-display text-base font-bold text-slate-900 dark:text-white">
+                      Kontrol Mode Pemeliharaan (Maintenance Mode)
+                    </h2>
+                    <span
+                      class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
+                      :class="serviceSettings.maintenance_mode
+                        ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                        : 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'"
+                    >
+                      <span
+                        class="w-1.5 h-1.5 rounded-full"
+                        :class="serviceSettings.maintenance_mode ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'"
+                      ></span>
+                      <span x-text="serviceSettings.maintenance_mode ? 'Mode Pemeliharaan Aktif' : 'Normal Operasional'"></span>
+                    </span>
+                  </div>
+                  <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                    Saat aktif, endpoint API mobile (transaksi, dompet, anggaran, tabungan, utang, laporan, chat/OCR, registrasi) akan mengembalikan <code class="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px]">HTTP 503</code>. Landing Page, Unduh APK, Login Admin, dan Panel Admin tetap dapat diakses normal.
+                  </p>
+                </div>
+              </div>
+
+              <!-- Saklar Toggle -->
+              <div class="flex items-center gap-3 shrink-0 self-start sm:self-center">
+                <span
+                  class="text-xs font-semibold"
+                  :class="serviceSettings.maintenance_mode ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'"
+                  x-text="serviceSettings.maintenance_mode ? 'AKTIF' : 'NONAKTIF'"
+                ></span>
+                <button
+                  type="button"
+                  @click="promptToggleMaintenance()"
+                  :disabled="serviceSettings.saving"
+                  role="switch"
+                  :aria-checked="serviceSettings.maintenance_mode"
+                  class="relative inline-flex h-7 items-center rounded-full p-1 transition focus:outline-none focus:ring-2 focus:ring-brand-500/40 disabled:opacity-50"
+                  :class="serviceSettings.maintenance_mode ? 'bg-amber-500 justify-end' : 'bg-slate-300 dark:bg-slate-700 justify-start'"
+                  style="width: 52px;"
+                >
+                  <span class="inline-block w-5 h-5 rounded-full bg-white shadow-sm"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Pesan Pemeliharaan Opsional -->
+            <form @submit.prevent="saveMaintenanceMessage()" class="flex flex-col sm:flex-row sm:items-end gap-3">
+              <div class="flex-1">
+                <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
+                  Pesan Pemeliharaan (Dikirim ke Aplikasi Mobile Saat HTTP 503)
+                </label>
+                <input
+                  type="text"
+                  x-model="serviceSettings.messageInput"
+                  maxlength="500"
+                  placeholder="Sistem FinChat sedang dalam pemeliharaan berkala. Silakan coba beberapa saat lagi."
+                  class="w-full px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-[#334155] text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition"
+                />
+              </div>
+              <button
+                type="submit"
+                :disabled="serviceSettings.saving"
+                class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-brand-500 hover:bg-brand-600 disabled:opacity-60 shadow-sm transition shrink-0"
+              >
+                <span x-text="serviceSettings.saving ? 'Menyimpan...' : 'Simpan Pesan'"></span>
+              </button>
+            </form>
+          </div>
+
+          <!-- Panel Tab: Riwayat Aktivitas Admin & Log Error Server -->
+          <div class="rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] shadow-sm overflow-hidden">
+            <div class="px-5 py-4 border-b border-[#E2E8F0] dark:border-[#334155] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <!-- Sub-tab Switcher -->
+              <div class="inline-flex items-center gap-1.5 bg-slate-100/80 dark:bg-[#0F172A] p-1 rounded-xl border border-slate-200/60 dark:border-[#334155] self-start">
+                <button
+                  type="button"
+                  @click="logsSubTab = 'audit'"
+                  :class="logsSubTab === 'audit'
+                    ? 'bg-white dark:bg-slate-800 text-brand-600 dark:text-brand-300 shadow-sm font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'"
+                  class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs transition"
+                >
+                  <span>Riwayat Aktivitas Admin</span>
+                  <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 tabular-nums" x-text="auditLogs.length"></span>
+                </button>
+                <button
+                  type="button"
+                  @click="logsSubTab = 'errors'"
+                  :class="logsSubTab === 'errors'
+                    ? 'bg-white dark:bg-slate-800 text-brand-600 dark:text-brand-300 shadow-sm font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'"
+                  class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs transition"
+                >
+                  <span>Log Error Server</span>
+                  <span
+                    class="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+                    :class="errorLogs.length > 0
+                      ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                      : 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'"
+                    x-text="errorLogs.length"
+                  ></span>
+                </button>
+              </div>
+
+              <!-- Refresh Log Button -->
+              <button
+                type="button"
+                @click="loadAdminLogs()"
+                :disabled="logsLoading"
+                class="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-50 transition self-start sm:self-auto"
+              >
+                <svg class="w-3.5 h-3.5" :class="logsLoading ? 'animate-spin' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                <span>Refresh Log</span>
+              </button>
+            </div>
+
+            <!-- TAB 1: RIWAYAT AKTIVITAS ADMIN (AUDIT LOG) -->
+            <div x-show="logsSubTab === 'audit'" class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-[#E2E8F0] dark:border-[#334155] bg-slate-50/70 dark:bg-[#0F172A]/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th class="py-3.5 px-5 whitespace-nowrap">Waktu</th>
+                    <th class="py-3.5 px-4 whitespace-nowrap">Admin</th>
+                    <th class="py-3.5 px-4 whitespace-nowrap">Aksi</th>
+                    <th class="py-3.5 px-4 whitespace-nowrap">Target</th>
+                    <th class="py-3.5 px-5">Detail Perubahan</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                  <tr x-show="logsLoading && auditLogs.length === 0">
+                    <td colspan="5" class="py-10 text-center text-slate-400">Memuat riwayat aktivitas admin...</td>
+                  </tr>
+                  <tr x-show="!logsLoading && auditLogs.length === 0">
+                    <td colspan="5" class="py-12 text-center text-slate-400">
+                      Belum ada riwayat aktivitas admin yang tercatat.
+                    </td>
+                  </tr>
+                  <template x-for="item in auditLogs" :key="item.id">
+                    <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
+                      <td class="py-3 px-5 whitespace-nowrap text-slate-500 dark:text-slate-400 tabular-nums" x-text="formatDateTime(item.created_at)"></td>
+                      <td class="py-3 px-4 whitespace-nowrap font-semibold text-slate-800 dark:text-slate-200" x-text="item.admin_email"></td>
+                      <td class="py-3 px-4 whitespace-nowrap">
+                        <span
+                          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide"
+                          :class="getAuditActionBadge(item.action)"
+                          x-text="item.action"
+                        ></span>
+                      </td>
+                      <td class="py-3 px-4 whitespace-nowrap font-medium text-slate-700 dark:text-slate-300" x-text="item.target || '-'"></td>
+                      <td class="py-3 px-5 text-slate-600 dark:text-slate-400 leading-relaxed min-w-[220px]" x-text="item.detail || '-'"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- TAB 2: LOG ERROR SERVER -->
+            <div x-show="logsSubTab === 'errors'" class="p-5">
+              <div x-show="logsLoading && errorLogs.length === 0" class="py-10 text-center text-xs text-slate-400">
+                Memuat log error server...
+              </div>
+
+              <div x-show="!logsLoading && errorLogs.length === 0" class="py-12 text-center">
+                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 mb-3">
+                  <span class="material-icons text-[26px]">check_circle</span>
+                </div>
+                <p class="text-sm font-bold text-slate-800 dark:text-white">Server Dalam Kondisi Sehat</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Belum ada galat HTTP 500, SMTP, maupun RapidOCR yang tercatat sejak server berjalan.
+                </p>
+              </div>
+
+              <div x-show="errorLogs.length > 0" class="space-y-3">
+                <template x-for="err in errorLogs" :key="err.id">
+                  <div class="p-4 rounded-xl border border-rose-200/70 dark:border-rose-500/25 bg-rose-50/40 dark:bg-rose-500/10 flex flex-col gap-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span
+                          class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase"
+                          :class="err.source === 'SMTP'
+                            ? 'bg-amber-100 dark:bg-amber-500/25 text-amber-700 dark:text-amber-300'
+                            : (err.source === 'OCR'
+                              ? 'bg-violet-100 dark:bg-violet-500/25 text-violet-700 dark:text-violet-300'
+                              : 'bg-rose-100 dark:bg-rose-500/25 text-rose-700 dark:text-rose-300')"
+                          x-text="err.source"
+                        ></span>
+                        <span
+                          x-show="err.status_code"
+                          class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 tabular-nums"
+                          x-text="'HTTP ' + err.status_code"
+                        ></span>
+                        <code class="text-xs font-semibold text-slate-800 dark:text-slate-200" x-text="err.endpoint"></code>
+                      </div>
+                      <span class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="formatDateTime(err.timestamp)"></span>
+                    </div>
+                    <p class="text-xs text-rose-800 dark:text-rose-200 font-mono break-words leading-relaxed" x-text="err.message"></p>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================================================== -->
+        <!-- MENU 5: PROFIL & KEAMANAN ADMIN                       -->
         <!-- ===================================================== -->
         <section x-show="activeTab === 'profile'" x-transition.opacity class="space-y-6 max-w-4xl">
 
@@ -1886,6 +2137,18 @@
           name: '',
           saving: false,
         },
+        // Service Control & Logs State
+        serviceSettings: {
+          maintenance_mode: false,
+          maintenance_message: 'Sistem FinChat sedang dalam pemeliharaan berkala. Silakan coba beberapa saat lagi.',
+          messageInput: 'Sistem FinChat sedang dalam pemeliharaan berkala. Silakan coba beberapa saat lagi.',
+          updated_at: null,
+          saving: false,
+        },
+        auditLogs: [],
+        errorLogs: [],
+        logsLoading: false,
+        logsSubTab: 'audit',
         emailChangeForm: {
           newEmail: '',
           sentToEmail: '',
@@ -1935,6 +2198,10 @@
               title: 'Master Kategori Global',
               subtitle: 'Kelola daftar kategori pemasukan dan pengeluaran bawaan sistem FinChat',
             },
+            logs: {
+              title: 'Log & Kontrol Layanan',
+              subtitle: 'Kontrol mode pemeliharaan layanan mobile, riwayat aktivitas admin, dan log galat server',
+            },
             profile: {
               title: 'Profil & Keamanan Admin',
               subtitle: 'Kelola nama tampilan, perubahan email via OTP, dan keamanan kata sandi administrator',
@@ -1969,6 +2236,7 @@
             if (ok) {
               this.isAuthenticated = true;
               this.loadCategories({ silent: true });
+              this.loadServiceSettings({ silent: true });
             } else {
               this.clearSession();
             }
@@ -2090,6 +2358,7 @@
             await Promise.all([
               this.loadOverview(),
               this.loadCategories({ silent: true }),
+              this.loadServiceSettings({ silent: true }),
             ]);
             this.notify('Login Berhasil', `Selamat datang kembali, ${user.name}.`);
           } catch (err) {
@@ -2132,6 +2401,8 @@
             await this.loadUsers();
           } else if (tab === 'categories') {
             await this.loadCategories();
+          } else if (tab === 'logs') {
+            await Promise.all([this.loadServiceSettings(), this.loadAdminLogs()]);
           } else if (tab === 'profile') {
             this.profileForm.name = this.adminUser?.name || '';
           }
@@ -2146,12 +2417,142 @@
               await Promise.all([this.loadUsers(), this.loadOverview()]);
             } else if (this.activeTab === 'categories') {
               await this.loadCategories();
+            } else if (this.activeTab === 'logs') {
+              await Promise.all([this.loadServiceSettings(), this.loadAdminLogs()]);
             } else if (this.activeTab === 'profile') {
               await this.loadOverview();
               this.profileForm.name = this.adminUser?.name || '';
             }
           } finally {
             this.isRefreshing = false;
+          }
+        },
+
+        // Menu 4: Log & Kontrol Layanan Actions
+        async loadServiceSettings(opts = {}) {
+          try {
+            const res = await this.apiFetch('/api/admin/settings');
+            const d = res.data || {};
+            this.serviceSettings.maintenance_mode = Boolean(d.maintenance_mode);
+            this.serviceSettings.maintenance_message =
+              d.maintenance_message ||
+              'Sistem FinChat sedang dalam pemeliharaan berkala. Silakan coba beberapa saat lagi.';
+            this.serviceSettings.messageInput = this.serviceSettings.maintenance_message;
+            this.serviceSettings.updated_at = d.updated_at || null;
+          } catch (err) {
+            if (!opts.silent) {
+              this.notify('Gagal Memuat Pengaturan', err.message, 'error');
+            }
+          }
+        },
+
+        async loadAdminLogs() {
+          this.logsLoading = true;
+          try {
+            const res = await this.apiFetch('/api/admin/logs?limit=50');
+            const d = res.data || {};
+            this.auditLogs = Array.isArray(d.audit_logs) ? d.audit_logs : [];
+            this.errorLogs = Array.isArray(d.error_logs) ? d.error_logs : [];
+            this.markUpdated();
+          } catch (err) {
+            this.notify('Gagal Memuat Log', err.message, 'error');
+          } finally {
+            this.logsLoading = false;
+          }
+        },
+
+        promptToggleMaintenance() {
+          const nextEnabled = !this.serviceSettings.maintenance_mode;
+          this.openModal({
+            title: nextEnabled
+              ? 'Aktifkan Mode Pemeliharaan?'
+              : 'Nonaktifkan Mode Pemeliharaan?',
+            message: nextEnabled
+              ? 'Aplikasi mobile pengguna akan sementara menerima pesan pemeliharaan (HTTP 503) untuk semua endpoint transaksi, dompet, anggaran, dan registrasi. Panel Admin & Landing Page tetap dapat diakses.'
+              : 'Layanan FinChat akan kembali beroperasi normal dan aplikasi mobile pengguna dapat langsung mengakses semua endpoint kembali.',
+            confirmLabel: nextEnabled ? 'Aktifkan Pemeliharaan' : 'Kembalikan Normal',
+            variant: nextEnabled ? 'danger' : 'primary',
+            onConfirm: async () => {
+              this.serviceSettings.saving = true;
+              try {
+                const res = await this.apiFetch('/api/admin/settings', {
+                  method: 'PATCH',
+                  body: {
+                    maintenance_mode: nextEnabled,
+                    maintenance_message: this.serviceSettings.messageInput,
+                  },
+                });
+                const d = res.data || {};
+                this.serviceSettings.maintenance_mode = Boolean(d.maintenance_mode);
+                this.serviceSettings.maintenance_message =
+                  d.maintenance_message || this.serviceSettings.messageInput;
+                this.serviceSettings.messageInput = this.serviceSettings.maintenance_message;
+                this.serviceSettings.updated_at = d.updated_at || null;
+                await this.loadAdminLogs();
+                this.notify(
+                  nextEnabled ? 'Mode Pemeliharaan Aktif' : 'Layanan Normal Kembali',
+                  res.message || 'Status mode pemeliharaan berhasil diperbarui.'
+                );
+              } finally {
+                this.serviceSettings.saving = false;
+              }
+            },
+          });
+        },
+
+        async saveMaintenanceMessage() {
+          this.serviceSettings.saving = true;
+          try {
+            const res = await this.apiFetch('/api/admin/settings', {
+              method: 'PATCH',
+              body: {
+                maintenance_message: this.serviceSettings.messageInput,
+              },
+            });
+            const d = res.data || {};
+            this.serviceSettings.maintenance_message =
+              d.maintenance_message || this.serviceSettings.messageInput;
+            this.serviceSettings.messageInput = this.serviceSettings.maintenance_message;
+            await this.loadAdminLogs();
+            this.notify('Pesan Disimpan', res.message || 'Pesan pemeliharaan berhasil diperbarui.');
+          } catch (err) {
+            this.notify('Gagal Menyimpan Pesan', err.message, 'error');
+          } finally {
+            this.serviceSettings.saving = false;
+          }
+        },
+
+        getAuditActionBadge(action) {
+          const a = String(action || '').toUpperCase();
+          if (a === 'LOGIN_ADMIN') {
+            return 'bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300';
+          }
+          if (a === 'TOGGLE_MAINTENANCE') {
+            return 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300';
+          }
+          if (a === 'DELETE_CATEGORY' || a === 'CLEANUP_SYSTEM') {
+            return 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300';
+          }
+          if (a === 'CREATE_CATEGORY') {
+            return 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300';
+          }
+          return 'bg-brand-50 dark:bg-brand-500/20 text-brand-600 dark:text-brand-300';
+        },
+
+        formatDateTime(isoStr) {
+          if (!isoStr) return '-';
+          try {
+            const d = new Date(isoStr.endsWith('Z') ? isoStr : isoStr + 'Z');
+            return d.toLocaleString('id-ID', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            });
+          } catch (_) {
+            return isoStr;
           }
         },
 

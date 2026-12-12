@@ -8,6 +8,7 @@ from typing import Optional
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.services.system_monitor import record_server_error
 
 
 def _build_otp_email_content(
@@ -179,4 +180,9 @@ async def send_otp_email(
         )
     except Exception as exc:
         print(f"[EmailService Warning] Gagal mengirim email OTP ke {to_email}: {exc}")
+        record_server_error(
+            source="SMTP",
+            endpoint="SMTP/send_otp_email",
+            message=f"Gagal mengirim email OTP ({purpose}): {type(exc).__name__}: {exc}",
+        )
         return False

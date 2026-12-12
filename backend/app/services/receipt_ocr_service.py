@@ -107,6 +107,16 @@ def preload_ocr_engine_in_background() -> None:
             engine(dummy, use_cls=False)
         except Exception as exc:
             print(f"[OCR Startup Warning] Preload RapidOCR dilewati: {exc}")
+            try:
+                from app.services.system_monitor import record_server_error
+                record_server_error(
+                    source="OCR",
+                    endpoint="RapidOCR/preload",
+                    level="WARNING",
+                    message=f"Preload RapidOCR gagal: {type(exc).__name__}: {exc}",
+                )
+            except Exception:
+                pass
 
     threading.Thread(
         target=_worker,

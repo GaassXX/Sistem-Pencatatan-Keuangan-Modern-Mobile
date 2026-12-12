@@ -19,6 +19,7 @@ from app.services.receipt_ocr_service import (
     ReceiptValidationError,
     scan_receipt_bytes,
 )
+from app.services.system_monitor import record_server_error
 
 router = APIRouter(prefix="/api/chat-bot", tags=["ChatBot (Rule-Based Parser)"])
 alias_router = APIRouter(prefix="/api/chatbot", tags=["ChatBot (Rule-Based Parser)"])
@@ -245,6 +246,12 @@ async def _handle_scan_receipt(
             detail=str(exc),
         )
     except OcrEngineUnavailableError as exc:
+        record_server_error(
+            source="OCR",
+            endpoint="POST /api/chat-bot/scan-receipt",
+            status_code=503,
+            message=str(exc),
+        )
         raise HTTPException(
             status_code=503,
             detail=str(exc),

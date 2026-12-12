@@ -151,6 +151,16 @@ def test_admin_endpoints_reject_unauthenticated_and_non_admin():
     )
     assert client.delete("/api/admin/categories/1", headers=headers).status_code == 403
     assert client.post("/api/admin/maintenance/cleanup", headers=headers).status_code == 403
+    assert client.get("/api/admin/logs", headers=headers).status_code == 403
+    assert client.get("/api/admin/settings", headers=headers).status_code == 403
+    assert (
+        client.patch(
+            "/api/admin/settings",
+            headers=headers,
+            json={"maintenance_mode": True},
+        ).status_code
+        == 403
+    )
     assert client.patch("/api/admin/profile", headers=headers, json={"name": "Hack"}).status_code == 403
     assert (
         client.post(
@@ -669,3 +679,119 @@ def test_seed_default_admin_creates_account_for_configured_email():
         db.query(User).filter(User.email == seeded_email).delete(synchronize_session=False)
         db.commit()
         db.close()
+
+
+def test_admin_audit_logs_and_server_error_logs():
+    from app.services.system_monitor import clear_server_error_logs, record_server_error
+
+    clear_server_error_logs()
+    admin_headers, admin_user = _get_admin_headers()
+
+    # Buat lalu hapus 1 kategori global untuk memicu audit log CREATE_CATEGORY & DELETE_CATEGORY
+    cat_name = f"AuditCat {time.time_ns()}"
+    create_res = client.post(
+        "/api/admin/categories",
+        headers=admin_headers,
+        json={"name": cat_name, "type": "expense", "icon": "category", "color": "#4F46E5"},
+    )
+    assert create_res.status_code == 201, create_res.text
+    cat_id = create_res.json()["data"]["id"]
+
+    del_res = client.delete(f"/api/admin/categories/{cat_id}", headers=admin_headers)
+    assert del_res.status_code == 200, del_res.text
+
+    # Simulasikan error SMTP & pastikan nilai sensitif (password/token/otp) disensor
+    record_server_error(
+        source="SMTP",
+        endpoint="SMTP/send_otp_email",
+        message="SMTP auth failed password=SuperSecret123 otp=654321",
+    )
+
+    logs_res = client.get("/api/admin/logs", headers=admin_headers)
+    assert logs_res.status_code == 200, logs_res.text
+    payload = logs_res.json()["data"]
+    audit_logs = payload["audit_logs"]
+    error_logs = payload["error_logs"]
+
+    actions = [row["action"] for row in audit_logs]
+    assert "LOGIN_ADMIN" in actions
+    assert "CREATE_CATEGORY" in actions
+    assert "DELETE_CATEGORY" in actions
+    assert any(row["admin_email"] == admin_user["email"] for row in audit_logs)
+
+    assert len(error_logs) >= 1
+    assert error_logs[0]["source"] == "SMTP"
+    assert "SuperSecret123" not in error_logs[0]["message"]
+    assert "654321" not in error_logs[0]["message"]
+    assert "[REDACTED]" in error_logs[0]["message"]
+
+    clear_server_error_logs()
+
+
+def test_admin_maintenance_mode_blocks_mobile_and_allows_admin():
+    admin_headers, _ = _get_admin_headers()
+    user_token, _ = _create_regular_user("maint_mobile")
+    user_headers = {"Authorization": f"Bearer {user_token}"}
+
+    # Default harus False (Normal Operasional)
+    get_res = client.get("/api/admin/settings", headers=admin_headers)
+    assert get_res.status_code == 200, get_res.text
+    assert get_res.json()["data"]["maintenance_mode"] is False
+
+    try:
+        # Aktifkan Mode Pemeliharaan
+        enable_res = client.patch(
+            "/api/admin/settings",
+            headers=admin_headers,
+            json={"maintenance_mode": True},
+        )
+        assert enable_res.status_code == 200, enable_res.text
+        assert enable_res.json()["data"]["maintenance_mode"] is True
+
+        expected_msg = (
+            "Sistem FinChat sedang dalam pemeliharaan berkala. "
+            "Silakan coba beberapa saat lagi."
+        )
+
+        # Endpoint API mobile harus mengembalikan 503 + pesan pemeliharaan
+        for method, path, extra in [
+            ("GET", "/api/transactions", {"headers": user_headers}),
+            ("GET", "/api/wallets", {"headers": user_headers}),
+            ("GET", "/api/budgets", {"headers": user_headers}),
+            ("GET", "/api/savings", {"headers": user_headers}),
+            ("GET", "/api/debts", {"headers": user_headers}),
+            ("GET", "/api/reports/summary", {"headers": user_headers}),
+            ("POST", "/api/chat-bot/parse-and-save", {"headers": user_headers, "json": {"message": "kopi 15k"}}),
+            ("GET", "/api/dashboard/stats", {"headers": user_headers}),
+            ("GET", "/api/categories", {"headers": user_headers}),
+            ("POST", "/api/auth/register", {"json": {"name": "A", "email": "a@example.com", "password": "Password123!"}}),
+            ("POST", "/api/auth/google", {"json": {"id_token": "dummy"}}),
+        ]:
+            resp = client.request(method, path, **extra)
+            assert resp.status_code == 503, f"Expected 503 on {method} {path}, got {resp.status_code}: {resp.text}"
+            assert resp.json().get("detail") == expected_msg
+
+        # Endpoint publik, login, me, dan seluruh /api/admin/* HARUS tetap bisa diakses
+        assert client.get("/").status_code == 200
+        assert client.get("/masuk").status_code == 200
+        assert client.get("/admin", follow_redirects=False).status_code == 302
+        assert client.get("/api/app-info").status_code == 200
+        assert client.get("/api/auth/me", headers=admin_headers).status_code == 200
+        assert client.get("/api/admin/overview", headers=admin_headers).status_code == 200
+        assert client.get("/api/admin/settings", headers=admin_headers).status_code == 200
+        logs_res = client.get("/api/admin/logs", headers=admin_headers)
+        assert logs_res.status_code == 200
+        assert any(r["action"] == "TOGGLE_MAINTENANCE" for r in logs_res.json()["data"]["audit_logs"])
+    finally:
+        # Matikan kembali Mode Pemeliharaan
+        disable_res = client.patch(
+            "/api/admin/settings",
+            headers=admin_headers,
+            json={"maintenance_mode": False},
+        )
+        assert disable_res.status_code == 200, disable_res.text
+        assert disable_res.json()["data"]["maintenance_mode"] is False
+
+    # Setelah dimatikan, endpoint mobile kembali berjalan normal (200)
+    assert client.get("/api/wallets", headers=user_headers).status_code == 200
+    assert client.get("/api/categories", headers=user_headers).status_code == 200

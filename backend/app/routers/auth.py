@@ -51,6 +51,7 @@ from app.schemas.schemas import (
     UserOut,
 )
 from app.services.email_service import send_otp_email
+from app.services.system_monitor import record_admin_log
 
 try:
     from google.oauth2 import id_token as google_id_token
@@ -367,6 +368,15 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
         )
 
     token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
+
+    if (user.role or "").strip().lower() == "admin":
+        record_admin_log(
+            db,
+            user.email,
+            "LOGIN_ADMIN",
+            target=user.email,
+            detail=f"Login administrator berhasil (IP: {client_ip})",
+        )
 
     return {
         "success": True,
